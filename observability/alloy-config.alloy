@@ -3,7 +3,7 @@ discovery.docker "steam_score" {
   host = "tcp://docker-socket-proxy:2375"
   filter {
     name   = "label"
-    values = ["com.docker.compose.project=steam-score"]
+    values = ["com.docker.compose.project=dit-leaderboard"]
   }
 }
 

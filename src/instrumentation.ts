@@ -40,7 +40,7 @@ export async function register() {
       {
         event: "startup.ready",
         nodeVersion: process.version,
-        instance: process.env.HOSTNAME || "local",
+        instance: process.env.APP_INSTANCE || process.env.HOSTNAME || "local",
       },
       "Next.js server registered",
     );

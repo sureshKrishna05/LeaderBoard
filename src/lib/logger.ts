@@ -7,8 +7,8 @@ const level =
 export const logger = pino({
   level,
   base: {
-    service: process.env.HOSTNAME || "steam-score",
-    instance: process.env.HOSTNAME || "local",
+    service: process.env.APP_INSTANCE || process.env.HOSTNAME || "steam-score",
+    instance: process.env.APP_INSTANCE || process.env.HOSTNAME || "local",
     env: process.env.NODE_ENV || "development",
   },
   redact: {

@@ -82,7 +82,7 @@ export function proxy(request: NextRequest) {
         level: "info",
         time: new Date().toISOString(),
         component: "http",
-        instance: process.env.HOSTNAME || "local",
+        instance: process.env.APP_INSTANCE || process.env.HOSTNAME || "local",
         method: request.method,
         route: routeTemplate(pathname),
         requestId,

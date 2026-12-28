@@ -1,4 +1,4 @@
-name: steam-score
+name: dit-leaderboard
 
 x-logging: &default-logging
   driver: json-file
@@ -104,7 +104,8 @@ services:
       - /tmp
     environment:
       NODE_ENV: production
-      HOSTNAME: app-1
+      HOSTNAME: "0.0.0.0"
+      APP_INSTANCE: app-1
       PORT: "3000"
       # Runtime uses least-privilege DML-only role (F-16)
       DATABASE_URL: postgresql://${POSTGRES_APP_USER:-steam_app}:${POSTGRES_APP_PASSWORD}@postgres:5432/${POSTGRES_DB:-steam_score}
@@ -154,7 +155,8 @@ services:
       - /tmp
     environment:
       NODE_ENV: production
-      HOSTNAME: app-2
+      HOSTNAME: "0.0.0.0"
+      APP_INSTANCE: app-2
       PORT: "3000"
       DATABASE_URL: postgresql://${POSTGRES_APP_USER:-steam_app}:${POSTGRES_APP_PASSWORD}@postgres:5432/${POSTGRES_DB:-steam_score}
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
@@ -301,11 +303,10 @@ services:
     command:
       - run
       - --server.http.listen-addr=127.0.0.1:12345
-      - --storage.path=/var/lib/alloy/data
+      - --storage.path=/tmp/alloy
       - /etc/alloy/config.alloy
     volumes:
       - ./observability/alloy-config.alloy:/etc/alloy/config.alloy:ro
-      - alloy_data:/var/lib/alloy/data
     depends_on:
       - loki
       - docker-socket-proxy
@@ -397,7 +398,6 @@ networks:
   docker_proxy:
     internal: true
   observability:
-    internal: true
 
 volumes:
   pg_data:
