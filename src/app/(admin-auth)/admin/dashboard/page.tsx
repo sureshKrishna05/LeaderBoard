@@ -1,52 +1,27 @@
-import { adminDb } from "@/lib/firebase-admin";
+import { listEventsForAdmin } from "@/lib/queries";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-} from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { clearSession, getSessionUid } from "@/lib/actions/auth";
 import { redirect } from "next/navigation";
 import { DashboardClient } from "./dashboard-client";
 import { AppHeader } from "@/components/app-header";
 
+export const dynamic = "force-dynamic";
+
 async function getAdminEvents() {
   const uid = await getSessionUid();
-  if (!uid) return [];
+  if (!uid) redirect("/admin/login");
 
-  const snapshot = await adminDb
-    .collection("events")
-    .orderBy("createdAt", "desc")
-    .get();
-
-  const events = [];
-  for (const doc of snapshot.docs) {
-    const data = doc.data();
-    const scoresSnap = await adminDb
-      .collection("events")
-      .doc(doc.id)
-      .collection("scores")
-      .get();
-    const participantsSnap = await adminDb
-      .collection("events")
-      .doc(doc.id)
-      .collection("participants")
-      .get();
-
-    events.push({
-      id: doc.id,
-      name: data.name as string,
-      date: data.date as string,
-      status: data.status as string,
-      qrToken: data.qrToken as string,
-      participantCount: participantsSnap.size,
-      scoreCount: scoresSnap.size,
-    });
-  }
-  return events;
+  const rows = await listEventsForAdmin(uid);
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    date: row.date,
+    status: row.status,
+    qrToken: "",
+    participantCount: row.participantCount,
+    scoreCount: row.scoreCount,
+  }));
 }
 
 export default async function DashboardPage() {

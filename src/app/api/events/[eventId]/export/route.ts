@@ -1,109 +1,220 @@
-import { adminDb } from "@/lib/firebase-admin";
-import { getSessionUid } from "@/lib/actions/auth";
-import { aggregateScores } from "@/lib/aggregate";
 import { NextResponse } from "next/server";
-import * as XLSX from "xlsx";
+import ExcelJS from "exceljs";
+import {
+  getOwnedEventById,
+  listParticipantsForAdmin,
+  listScoresByEvent,
+} from "@/lib/queries";
+import { getSessionUid } from "@/lib/actions/auth";
+import {
+  buildExportTable,
+  neutralizeCsvCell,
+  sanitizeDownloadFilename,
+} from "@/lib/spreadsheet-utils";
+import {
+  checkRateLimit,
+  getClientIp,
+  getSafeRequestId,
+  rateLimitErrorMessage,
+} from "@/lib/rate-limit";
+import { entityIdSchema } from "@/lib/schemas";
+import { logger, scrubErrorMessage } from "@/lib/logger";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+// Bound concurrent heavy exports per replica to avoid memory/CPU saturation
+const MAX_CONCURRENT_EXPORTS = 2;
+let activeExports = 0;
 
 export async function GET(
   request: Request,
-  { params }: { params: Promise<{ eventId: string }> }
+  { params }: { params: Promise<{ eventId: string }> },
 ) {
+  // 1. Authenticate BEFORE expensive work or rate-limit consumption (F-17)
   const uid = await getSessionUid();
   if (!uid) {
-    return new NextResponse("Unauthorized", { status: 401 });
+    return new NextResponse("Unauthorized", {
+      status: 401,
+      headers: { "Cache-Control": "private, no-store" },
+    });
+  }
+
+  const ip = getClientIp(request.headers);
+  const requestId = getSafeRequestId(request.headers);
+
+  const rl = await checkRateLimit("export", ip ?? "missing_ip", {
+    ip,
+    requestId,
+  });
+  if (!rl.allowed) {
+    return new NextResponse(rateLimitErrorMessage(rl), {
+      status: rl.status === "unavailable" ? 503 : 429,
+      headers: {
+        "Retry-After": String(rl.retryAfterSec),
+        "Cache-Control": "private, no-store",
+      },
+    });
   }
 
   const { eventId } = await params;
+  const idCheck = entityIdSchema.safeParse(eventId);
+  if (!idCheck.success) {
+    return new NextResponse("Event not found", {
+      status: 404,
+      headers: { "Cache-Control": "private, no-store" },
+    });
+  }
+
+  // 2. Enforce strict event ownership (F-17)
+  const event = await getOwnedEventById(idCheck.data, uid);
+  if (!event) {
+    return new NextResponse("Event not found", {
+      status: 404,
+      headers: { "Cache-Control": "private, no-store" },
+    });
+  }
+
+  if (activeExports >= MAX_CONCURRENT_EXPORTS) {
+    return new NextResponse("Export busy. Please retry in a few seconds.", {
+      status: 503,
+      headers: { "Retry-After": "5", "Cache-Control": "private, no-store" },
+    });
+  }
+
+  activeExports++;
+  const startedAt = Date.now();
+  const url = new URL(request.url);
+  const format = url.searchParams.get("format") === "csv" ? "csv" : "xlsx";
+  const safeName = sanitizeDownloadFilename(`Hackathon_Results_${event.id}`, "results");
 
   try {
-    const [participantsSnap, scoresSnap, eventSnap] = await Promise.all([
-      adminDb.collection("events").doc(eventId).collection("participants").get(),
-      adminDb.collection("events").doc(eventId).collection("scores").get(),
-      adminDb.collection("events").doc(eventId).get(),
+    const [participantList, scoreList] = await Promise.all([
+      listParticipantsForAdmin(event.id, uid),
+      listScoresByEvent(event.id, true),
     ]);
 
-    const eventData = eventSnap.data() || {};
-    const stages = eventData.stages || [];
+    const { columns, rows } = buildExportTable(
+      participantList,
+      scoreList.map((s) => ({
+        participantId: s.participantId,
+        judgeName: s.judgeName,
+        stageId: s.stageId,
+        criteriaScores: s.criteriaScores,
+        feedback: s.feedback,
+        total: s.total,
+        noShow: s.noShow,
+      })),
+      event.stages,
+    );
 
-    const participants = new Map();
-    participantsSnap.docs.forEach((doc) => {
-      participants.set(doc.id, doc.data());
-    });
+    if (format === "csv") {
+      const headerLine = columns
+        .map((c) => neutralizeCsvCell(c.header))
+        .join(",");
+      const dataLines = rows.map((row) =>
+        columns
+          .map((c) =>
+            c.numeric && typeof row[c.key] === "number"
+              ? String(row[c.key])
+              : neutralizeCsvCell(row[c.key] ?? ""),
+          )
+          .join(","),
+      );
+      const csvBody = `\uFEFF${[headerLine, ...dataLines].join("\r\n")}\r\n`;
 
-    const scores = scoresSnap.docs.map((doc) => ({
-      participantId: doc.data().participantId,
-      judgeName: doc.data().judgeName,
-      stageId: doc.data().stageId || "default",
-      criteriaScores: doc.data().criteriaScores || {},
-      feedback: doc.data().feedback,
-      total: doc.data().total || 0,
-      noShow: doc.data().noShow,
-    }));
+      logger.info(
+        {
+          event: "export.completed",
+          format: "csv",
+          eventId: event.id,
+          rows: rows.length,
+          durationMs: Date.now() - startedAt,
+          actorId: uid,
+          requestId,
+        },
+        "Event results exported to CSV",
+      );
 
-    const aggregated = aggregateScores(scores);
-
-    // Build the rows
-    const rows = [];
-    for (const [pId, pData] of participants.entries()) {
-      const scoreData = aggregated.get(pId);
-      
-      let membersStr = "";
-      if (pData.members && Array.isArray(pData.members)) {
-        membersStr = pData.members.join(", ");
-      }
-
-      const row: any = {
-        "Team Name": pData.name || "",
-        "Project Title": pData.projectTitle || "",
-        "Category": pData.projectCategory || "",
-        "Type": pData.type || "",
-        "Members": membersStr,
-      };
-
-      if (scoreData) {
-        stages.forEach((stage: any) => {
-          const stageScore = scoreData.stages[stage.id];
-          row[`${stage.name} (Avg)`] = stageScore ? stageScore.finalScore : 0;
-        });
-        row["Grand Total"] = scoreData.grandTotal;
-        row["Judge Count"] = scoreData.judgeCount;
-        row["Feedback"] = (scoreData.feedbacks || []).map((f: any) => `${f.judgeName}: ${f.text}`).join(" | ");
-      } else {
-        stages.forEach((stage: any) => {
-          row[`${stage.name} (Avg)`] = 0;
-        });
-        row["Grand Total"] = 0;
-        row["Judge Count"] = 0;
-        row["Feedback"] = "";
-      }
-
-      rows.push(row);
+      return new NextResponse(csvBody, {
+        status: 200,
+        headers: {
+          "Content-Disposition": `attachment; filename="${safeName}.csv"`,
+          "Content-Type": "text/csv; charset=utf-8",
+          "Cache-Control": "private, no-store",
+        },
+      });
     }
 
-    // Sort by Total Score descending
-    rows.sort((a, b) => b["Grand Total"] - a["Grand Total"]);
+    // Build XLSX with ExcelJS: plain JS strings produce literal string cells with NO formula property (F-10)
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = "DIT Leaderboard";
+    workbook.created = new Date();
+    const sheet = workbook.addWorksheet("Leaderboard Results");
 
-    // Assign Ranks
-    rows.forEach((row, index) => {
-      (row as any)["Rank"] = index + 1;
-    });
+    sheet.columns = columns.map((c) => ({
+      header: c.header,
+      key: c.key,
+      width: c.width,
+    }));
 
-    const worksheet = XLSX.utils.json_to_sheet(rows);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, "Leaderboard Results");
+    const headerRow = sheet.getRow(1);
+    headerRow.font = { bold: true };
 
-    // Write to buffer
-    const buf = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
+    for (const r of rows) {
+      const added = sheet.addRow({});
+      columns.forEach((col, idx) => {
+        const cell = added.getCell(idx + 1);
+        const val = r[col.key];
+        if (col.numeric && typeof val === "number" && Number.isFinite(val)) {
+          cell.value = val;
+        } else {
+          // Guaranteed literal string (never formula object)
+          cell.value = String(val ?? "");
+        }
+      });
+    }
+
+    const buf = Buffer.from(await workbook.xlsx.writeBuffer());
+
+    logger.info(
+      {
+        event: "export.completed",
+        format: "xlsx",
+        eventId: event.id,
+        rows: rows.length,
+        bytes: buf.length,
+        durationMs: Date.now() - startedAt,
+        actorId: uid,
+        requestId,
+      },
+      "Event results exported to XLSX",
+    );
 
     return new NextResponse(buf, {
       status: 200,
       headers: {
-        "Content-Disposition": `attachment; filename="Hackathon_Results_${eventId}.xlsx"`,
-        "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "Content-Disposition": `attachment; filename="${safeName}.xlsx"`,
+        "Content-Type":
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "Cache-Control": "private, no-store",
       },
     });
   } catch (error) {
-    console.error("Export Error:", error);
-    return new NextResponse("Internal Server Error", { status: 500 });
+    logger.error(
+      {
+        event: "export.error",
+        eventId: event.id,
+        requestId,
+        err: scrubErrorMessage(error),
+      },
+      "Export failed",
+    );
+    return new NextResponse("Internal Server Error", {
+      status: 500,
+      headers: { "Cache-Control": "private, no-store" },
+    });
+  } finally {
+    activeExports = Math.max(0, activeExports - 1);
   }
 }

@@ -50,9 +50,9 @@ export function LeaderboardView({
   participants,
 }: Props) {
   const router = useRouter();
-  const { scores, loading, error } = useScores(eventId);
+  const { scores, loading, error, hidden } = useScores(eventId);
   const aggregated = aggregateScores(scores);
-  const [revealed, setRevealed] = useState(initialMode !== "hidden");
+  const [revealed] = useState(initialMode !== "hidden");
   const [fullscreen, setFullscreen] = useState(false);
   const [sortMode, setSortMode] = useState<SortMode>("score");
   const [groupMode, setGroupMode] = useState<GroupMode>("none");
@@ -142,14 +142,6 @@ export function LeaderboardView({
           backHref={`/admin/event/${eventId}`}
           rightAction={
             <div className="flex gap-1.5">
-              {!revealed && (
-                <button
-                  onClick={() => setRevealed(true)}
-                  className="text-xs text-primary font-medium cursor-pointer px-2 py-1 rounded-md hover:bg-primary/5 transition-colors"
-                >
-                  Reveal
-                </button>
-              )}
               <button
                 onClick={toggleFullscreen}
                 className="text-xs text-muted-foreground font-medium cursor-pointer px-2 py-1 rounded-md hover:bg-muted transition-colors"
@@ -248,7 +240,14 @@ export function LeaderboardView({
             </div>
           )}
 
-          {loading ? (
+          {hidden ? (
+            <div className="text-center py-20">
+              <p className="text-lg font-medium">Results are currently hidden</p>
+              <p className="text-sm text-muted-foreground mt-1">
+                The organizer will reveal scores when ready.
+              </p>
+            </div>
+          ) : loading ? (
             <div className="space-y-3">
               {[1, 2, 3, 4, 5].map((i) => (
                 <div

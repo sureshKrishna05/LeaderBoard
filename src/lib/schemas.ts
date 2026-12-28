@@ -1,31 +1,117 @@
 import { z } from "zod";
 
+export const MAX_TEAM_MEMBERS = 4; // Consistent policy shared across UI & server (F-14)
+export const MAX_STAGES_PER_EVENT = 20;
+export const MAX_CRITERIA_PER_STAGE = 30;
+export const MAX_CRITERION_POINTS = 1000;
+export const MAX_BULK_IMPORT_ROWS = 500;
+export const MAX_SCORE_TOTAL = 1_000_000;
+
+export const entityIdSchema = z
+  .string()
+  .trim()
+  .min(1, "ID is required")
+  .max(64, "ID is too long")
+  .regex(/^[a-zA-Z0-9_-]+$/, "Invalid ID format");
+
+export const operationIdSchema = z
+  .string()
+  .trim()
+  .min(8, "Operation ID is too short")
+  .max(128, "Operation ID is too long")
+  .regex(/^[a-zA-Z0-9._:-]+$/, "Invalid operation ID format");
+
+export const leaderboardModeSchema = z.enum(["hidden", "live", "revealed"]);
+
+export function isRealIsoDate(dateStr: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
 export const criterionSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  maxPoints: z.number().int().min(1),
+  id: entityIdSchema,
+  name: z.string().trim().min(1, "Criterion name is required").max(120),
+  maxPoints: z.number().int().min(1).max(MAX_CRITERION_POINTS),
 });
 
-export const stageSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  enabled: z.boolean().default(false),
-  criteria: z.array(criterionSchema).default([]),
-});
+export const stageSchema = z
+  .object({
+    id: entityIdSchema,
+    name: z.string().trim().min(1, "Stage name is required").max(120),
+    enabled: z.boolean().default(false),
+    criteria: z
+      .array(criterionSchema)
+      .max(MAX_CRITERIA_PER_STAGE)
+      .default([]),
+  })
+  .superRefine((stage, ctx) => {
+    const seen = new Set<string>();
+    for (const c of stage.criteria) {
+      if (seen.has(c.id)) {
+        ctx.addIssue({
+          code: "custom",
+          message: `Duplicate criterion ID: ${c.id}`,
+          path: ["criteria"],
+        });
+      }
+      seen.add(c.id);
+    }
+  });
+
+export const stagesArraySchema = z
+  .array(stageSchema)
+  .max(MAX_STAGES_PER_EVENT)
+  .superRefine((stages, ctx) => {
+    const seen = new Set<string>();
+    for (const s of stages) {
+      if (seen.has(s.id)) {
+        ctx.addIssue({
+          code: "custom",
+          message: `Duplicate stage ID: ${s.id}`,
+        });
+      }
+      seen.add(s.id);
+    }
+  });
 
 export type Criterion = z.infer<typeof criterionSchema>;
 export type Stage = z.infer<typeof stageSchema>;
 
 export const scoreSchema = z.object({
-  participantId: z.string().min(1, "Participant is required"),
-  judgeName: z.string().min(1, "Judge name is required").max(500),
-  stageId: z.string().min(1, "Stage is required"),
-  criteriaScores: z.record(z.string(), z.number().int().min(0)),
+  eventId: entityIdSchema,
+  participantId: entityIdSchema,
+  stageId: entityIdSchema,
+  criteriaScores: z
+    .record(
+      z.string().min(1).max(64),
+      z.number().int().min(0).max(MAX_CRITERION_POINTS).finite(),
+    )
+    .refine((obj) => Object.keys(obj).length <= MAX_CRITERIA_PER_STAGE, {
+      message: "Too many criteria entries",
+    }),
   feedback: z.string().max(500).optional().default(""),
+  operationId: operationIdSchema.optional(),
+  expectedRevision: z.number().int().min(1).optional(),
+  // Optional display-only field (ignored for authorization; identity comes strictly from verified session)
+  judgeName: z.string().max(120).optional(),
 });
 
-// Ribbons can be based on Grand Total percentage, but we'll remove ranges and make it simple.
-// Outstanding: > 80%, Achievement: 50-80%, Participation: < 50%
+export const noShowSchema = z.object({
+  eventId: entityIdSchema,
+  participantId: entityIdSchema,
+  stageId: entityIdSchema,
+  operationId: operationIdSchema.optional(),
+  expectedRevision: z.number().int().min(1).optional(),
+  judgeName: z.string().max(120).optional(),
+});
+
+// Ribbons based on percentage
 export const RIBBONS = {
   outstanding: {
     label: "Outstanding",
@@ -59,22 +145,68 @@ export function assignRibbon(percentage: number): RibbonType {
 }
 
 export const eventSchema = z.object({
-  name: z.string().min(1, "Event name is required").max(200),
-  date: z.string().min(1, "Date is required"),
-  stages: z.array(stageSchema).optional().default([]),
+  name: z.string().trim().min(1, "Event name is required").max(200),
+  date: z
+    .string()
+    .trim()
+    .refine(isRealIsoDate, "Date must be a valid YYYY-MM-DD calendar date"),
+  stages: stagesArraySchema.optional().default([]),
 });
 
 export const participantSchema = z.object({
-  name: z.string().min(1, "Name is required").max(200),
-  projectTitle: z.string().max(1000).optional().default(""),
+  name: z.string().trim().min(1, "Name is required").max(200),
+  projectTitle: z.string().trim().max(1000).optional().default(""),
   type: z.enum(["individual", "team"]).default("individual"),
-  members: z.array(z.string().max(500)).max(10).optional().default([]),
-  projectCategory: z.string().max(500).optional().default(""),
-  registrationNumber: z.string().max(100).optional().default(""),
-  description: z.string().max(5000).optional().default(""),
-  summary: z.string().max(5000).optional().default(""),
+  members: z
+    .array(z.string().trim().min(1).max(200))
+    .max(MAX_TEAM_MEMBERS, `A team can have no more than ${MAX_TEAM_MEMBERS} members`)
+    .optional()
+    .default([]),
+  projectCategory: z.string().trim().max(500).optional().default(""),
+  registrationNumber: z.string().trim().max(100).optional().default(""),
+  description: z.string().trim().max(5000).optional().default(""),
+  summary: z.string().trim().max(5000).optional().default(""),
+  grade: z.string().trim().max(100).optional().default(""),
+  parentEmail: z
+    .string()
+    .trim()
+    .max(320)
+    .refine((v) => v === "" || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), {
+      message: "Invalid email address",
+    })
+    .optional()
+    .default(""),
+  needsOutlet: z.boolean().optional().default(false),
+  table: z.number().int().min(0).max(100000).optional(),
+  location: z.number().int().min(0).max(100000).optional(),
+});
+
+export const updateParticipantSchema = participantSchema.extend({
+  type: z.enum(["individual", "team"]).optional().default("individual"),
+});
+
+export const bulkParticipantsSchema = z
+  .array(participantSchema)
+  .min(1, "At least one participant is required")
+  .max(MAX_BULK_IMPORT_ROWS, `Maximum ${MAX_BULK_IMPORT_ROWS} participants per import batch`);
+
+export const adminCorrectionSchema = z.object({
+  eventId: entityIdSchema,
+  scoreId: z.string().trim().min(1).max(200),
+  criteriaScores: z
+    .record(
+      z.string().min(1).max(64),
+      z.number().int().min(0).max(MAX_CRITERION_POINTS).finite(),
+    )
+    .optional(),
+  feedback: z.string().max(500).optional(),
+  noShow: z.boolean().optional(),
+  reason: z.string().trim().min(3, "Correction reason is required").max(500),
+  expectedRevision: z.number().int().min(1),
+  operationId: operationIdSchema,
 });
 
 export type ScoreInput = z.infer<typeof scoreSchema>;
+export type NoShowInput = z.infer<typeof noShowSchema>;
 export type EventInput = z.infer<typeof eventSchema>;
 export type ParticipantInput = z.infer<typeof participantSchema>;

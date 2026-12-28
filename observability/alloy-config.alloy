@@ -1,0 +1,68 @@
+discovery.docker "steam_score" {
+  // Connects ONLY through the hardened read-only docker-socket-proxy (F-02)
+  host = "tcp://docker-socket-proxy:2375"
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=steam-score"]
+  }
+}
+
+discovery.relabel "steam_score" {
+  targets = discovery.docker.steam_score.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_log_stream"]
+    target_label  = "stream"
+  }
+}
+
+loki.source.docker "steam_score" {
+  host       = "tcp://docker-socket-proxy:2375"
+  targets    = discovery.relabel.steam_score.output
+  forward_to = [loki.process.parse_logs.receiver]
+}
+
+loki.process "parse_logs" {
+  // Parse JSON logs from Next.js (Pino/proxy using `component` field) and cloudflared
+  // NEVER map raw URLs, tokens, IPs, or emails into Loki labels (F-07).
+  stage.json {
+    expressions = {
+      level     = "level",
+      instance  = "instance",
+      component = "component",
+    }
+  }
+
+  // Convert numeric Pino levels to canonical strings
+  stage.template {
+    source   = "level_label"
+    template = "{{ if eq .level \"10\" }}trace{{ else if eq .level \"20\" }}debug{{ else if eq .level \"30\" }}info{{ else if eq .level \"40\" }}warn{{ else if eq .level \"50\" }}error{{ else if eq .level \"60\" }}fatal{{ else if .level }}{{ .level }}{{ end }}"
+  }
+
+  stage.labels {
+    values = {
+      level     = "level_label",
+      instance  = "",
+      component = "",
+    }
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

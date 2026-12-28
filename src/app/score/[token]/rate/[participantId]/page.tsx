@@ -1,55 +1,90 @@
-import { adminDb } from "@/lib/firebase-admin";
 import { notFound } from "next/navigation";
+import Link from "next/link";
+import {
+  getEventById,
+  getParticipantPublic,
+  listScoresByJudge,
+} from "@/lib/queries";
+import { getVerifiedJudgeSession } from "@/lib/judge-auth";
 import { ScoringPage } from "./scoring-page";
+
+export const dynamic = "force-dynamic";
 
 interface Props {
   params: Promise<{ token: string; participantId: string }>;
 }
 
+/**
+ * Requires an active verified judge session bound to this event (F-01, F-21).
+ * Passes server-authoritative judge name, pause state, and existing revisions.
+ */
 export default async function RatePage({ params }: Props) {
-  const { token, participantId } = await params;
+  const { token: eventId, participantId } = await params;
 
-  // Look up event by token
-  const snapshot = await adminDb
-    .collection("events")
-    .where("qrToken", "==", token)
-    .limit(1)
-    .get();
+  const judgeSession = await getVerifiedJudgeSession(eventId);
+  if (!judgeSession) {
+    return (
+      <div className="min-h-dvh flex items-center justify-center p-6 text-center bg-background">
+        <div className="max-w-sm space-y-4 border rounded-2xl p-6 bg-card">
+          <h1 className="text-xl font-bold">Judge Session Required</h1>
+          <p className="text-sm text-muted-foreground">
+            Please redeem your judge invitation link or wait for organizer approval before scoring.
+          </p>
+          <Link
+            href={`/score/${encodeURIComponent(eventId)}`}
+            className="inline-block text-sm font-medium text-primary underline"
+          >
+            Go to enrollment status
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
-  if (snapshot.empty) notFound();
+  const [event, participant, myScores] = await Promise.all([
+    getEventById(judgeSession.eventId),
+    getParticipantPublic(judgeSession.eventId, participantId),
+    listScoresByJudge(judgeSession.eventId, judgeSession.judgeId),
+  ]);
 
-  const eventDoc = snapshot.docs[0];
-  const eventData = eventDoc.data();
+  if (!event || !participant) notFound();
 
-  // Look up participant
-  const participantDoc = await adminDb
-    .collection("events")
-    .doc(eventDoc.id)
-    .collection("participants")
-    .doc(participantId)
-    .get();
+  const assignedSet = new Set(judgeSession.assignedStageIds);
+  const availableStages = event.stages.filter(
+    (s) => s.enabled && (assignedSet.size === 0 || assignedSet.has(s.id)),
+  );
 
-  if (!participantDoc.exists) notFound();
-
-  const participant = participantDoc.data()!;
+  const existingByStage = Object.fromEntries(
+    myScores
+      .filter((s) => s.participantId === participantId)
+      .map((s) => [
+        s.stageId,
+        {
+          criteriaScores: s.criteriaScores,
+          feedback: s.feedback,
+          total: s.total,
+          noShow: s.noShow,
+          revision: s.revision,
+        },
+      ]),
+  );
 
   return (
     <ScoringPage
-      eventId={eventDoc.id}
-      eventName={eventData.name as string}
-      token={token}
+      eventId={event.id}
+      eventName={event.name}
+      token={event.id}
+      judgeDisplayName={judgeSession.displayName}
+      scoringPaused={event.scoringPaused}
       participantId={participantId}
-      participantName={participant.name as string}
-      projectTitle={(participant.projectTitle as string) || ""}
-      grade={(participant.grade as string) || ""}
-      type={(participant.type as string) || "individual"}
-      members={(participant.members as string[]) || []}
-      location={participant.location as number | undefined}
-      table={participant.table as number | undefined}
-      registrationNumber={(participant.registrationNumber as string) || ""}
-      description={(participant.description as string) || ""}
-      summary={(participant.summary as string) || ""}
-      stages={eventData.stages || []}
+      participantName={participant.name}
+      projectTitle={participant.projectTitle || ""}
+      type={participant.type || "individual"}
+      registrationNumber={participant.registrationNumber || ""}
+      description={participant.description || ""}
+      summary={participant.summary || ""}
+      stages={availableStages}
+      existingByStage={existingByStage}
     />
   );
 }

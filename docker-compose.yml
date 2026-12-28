@@ -1,0 +1,408 @@
+name: steam-score
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-steam_score}
+      POSTGRES_USER: ${POSTGRES_USER:-steam_owner}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_APP_USER: ${POSTGRES_APP_USER:-steam_app}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD is required}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./src/db/init-roles.sh:/docker-entrypoint-initdb.d/10-init-roles.sh:ro
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-steam_owner} -d ${POSTGRES_DB:-steam_score}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    mem_limit: 512m
+    logging: *default-logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+      - CHOWN
+      - DAC_OVERRIDE
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+    # Write requirepass to a tmpfs conf file so password is NOT exposed in argv / docker inspect (F-16)
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        printf 'requirepass %s\nappendonly yes\nmaxmemory 256mb\nmaxmemory-policy noeviction\n' "$${REDIS_PASSWORD}" > /tmp/redis.conf
+        exec redis-server /tmp/redis.conf
+    volumes:
+      - redis_data:/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD}\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    mem_limit: 512m # 2x maxmemory headroom for safe AOF rewrite fork()
+    logging: *default-logging
+
+  migrate:
+    build:
+      context: .
+      target: migrator
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-steam_owner}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-steam_score}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - backend
+    logging: *default-logging
+
+  app-1:
+    build:
+      context: .
+      target: runner
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      NODE_ENV: production
+      HOSTNAME: app-1
+      PORT: "3000"
+      # Runtime uses least-privilege DML-only role (F-16)
+      DATABASE_URL: postgresql://${POSTGRES_APP_USER:-steam_app}:${POSTGRES_APP_PASSWORD}@postgres:5432/${POSTGRES_DB:-steam_score}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: ${NEXT_SERVER_ACTIONS_ENCRYPTION_KEY:?NEXT_SERVER_ACTIONS_ENCRYPTION_KEY is required}
+      READINESS_TOKEN: ${READINESS_TOKEN:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      TRUST_CF_HEADERS: "true"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      KEEP_ALIVE_TIMEOUT: "95000"
+      HEADERS_TIMEOUT: "96000"
+      UV_THREADPOOL_SIZE: "8"
+      NODE_OPTIONS: "--max-old-space-size=576"
+      SSE_MAX_CONNECTIONS_PER_REPLICA: ${SSE_MAX_CONNECTIONS_PER_REPLICA:-300}
+      SSE_MAX_CONNECTIONS_PER_IP: ${SSE_MAX_CONNECTIONS_PER_IP:-40}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - tunnel
+      - backend
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
+    mem_limit: 768m
+    logging: *default-logging
+
+  app-2:
+    build:
+      context: .
+      target: runner
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      NODE_ENV: production
+      HOSTNAME: app-2
+      PORT: "3000"
+      DATABASE_URL: postgresql://${POSTGRES_APP_USER:-steam_app}:${POSTGRES_APP_PASSWORD}@postgres:5432/${POSTGRES_DB:-steam_score}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: ${NEXT_SERVER_ACTIONS_ENCRYPTION_KEY:?NEXT_SERVER_ACTIONS_ENCRYPTION_KEY is required}
+      READINESS_TOKEN: ${READINESS_TOKEN:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      TRUST_CF_HEADERS: "true"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      KEEP_ALIVE_TIMEOUT: "95000"
+      HEADERS_TIMEOUT: "96000"
+      UV_THREADPOOL_SIZE: "8"
+      NODE_OPTIONS: "--max-old-space-size=576"
+      SSE_MAX_CONNECTIONS_PER_REPLICA: ${SSE_MAX_CONNECTIONS_PER_REPLICA:-300}
+      SSE_MAX_CONNECTIONS_PER_IP: ${SSE_MAX_CONNECTIONS_PER_IP:-40}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - tunnel
+      - backend
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
+    mem_limit: 768m
+    logging: *default-logging
+
+  cloudflared-1:
+    image: cloudflare/cloudflared:2025.2.1
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
+    volumes:
+      - ./cloudflared/config-1.yml:/etc/cloudflared/config.yml:ro
+      - ./cloudflared/credentials.json:/etc/cloudflared/credentials.json:ro
+    depends_on:
+      app-1:
+        condition: service_healthy
+    networks:
+      - tunnel
+    mem_limit: 192m
+    logging: *default-logging
+
+  cloudflared-2:
+    image: cloudflare/cloudflared:2025.2.1
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
+    volumes:
+      - ./cloudflared/config-2.yml:/etc/cloudflared/config.yml:ro
+      - ./cloudflared/credentials.json:/etc/cloudflared/credentials.json:ro
+    depends_on:
+      app-2:
+        condition: service_healthy
+    networks:
+      - tunnel
+    mem_limit: 192m
+    logging: *default-logging
+
+  # Dedicated read-only Docker socket proxy — ONLY service with daemon socket access (F-02)
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:0.3.0
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      CONTAINERS: "1"
+      INFO: "1"
+      EVENTS: "1"
+      LOG: "1"
+      # Explicitly deny all mutating and unrelated endpoints
+      POST: "0"
+      EXEC: "0"
+      IMAGES: "0"
+      VOLUMES: "0"
+      SECRETS: "0"
+      CONFIGS: "0"
+      NETWORKS: "0"
+      BUILD: "0"
+      COMMIT: "0"
+      DISTRIBUTION: "0"
+      NODES: "0"
+      PLUGINS: "0"
+      SERVICES: "0"
+      SESSION: "0"
+      SWARM: "0"
+      SYSTEM: "0"
+      TASKS: "0"
+      AUTH: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - docker_proxy
+    mem_limit: 64m
+    logging: *default-logging
+
+  loki:
+    image: grafana/loki:3.3.2
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    command: -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - ./observability/loki-config.yml:/etc/loki/local-config.yaml:ro
+      - loki_data:/loki
+    ports:
+      - "127.0.0.1:3100:3100"
+    networks:
+      - observability
+    mem_limit: 512m
+    logging: *default-logging
+
+  alloy:
+    image: grafana/alloy:v1.5.1
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    command:
+      - run
+      - --server.http.listen-addr=127.0.0.1:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./observability/alloy-config.alloy:/etc/alloy/config.alloy:ro
+      - alloy_data:/var/lib/alloy/data
+    depends_on:
+      - loki
+      - docker-socket-proxy
+    networks:
+      - observability
+      - docker_proxy
+    mem_limit: 256m
+    logging: *default-logging
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD is required}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SERVER_HTTP_PORT: "3000"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+    ports:
+      - "127.0.0.1:3001:3000"
+    depends_on:
+      - loki
+    networks:
+      - observability
+    mem_limit: 384m
+    logging: *default-logging
+
+  backup:
+    image: postgres:16-alpine
+    profiles: ["backup"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      PGHOST: postgres
+      PGDATABASE: ${POSTGRES_DB:-steam_score}
+      PGUSER: ${POSTGRES_USER:-steam_owner}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}
+    volumes:
+      - pg_backups:/backups
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -euo pipefail
+        apk add --no-cache openssl >/dev/null 2>&1 || true
+        while true; do
+          TS=$$(date -u +%Y%m%dT%H%M%SZ)
+          TMP="/backups/.steam_score_$${TS}.tmp"
+          OUT="/backups/steam_score_$${TS}.sql.gz"
+          if pg_dump --no-owner --no-privileges | gzip -c > "$${TMP}"; then
+            if [ -n "$${BACKUP_PASSPHRASE}" ]; then
+              openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:BACKUP_PASSPHRASE -in "$${TMP}" -out "$${OUT}.enc"
+              rm -f "$${TMP}"
+              sha256sum "$${OUT}.enc" > "$${OUT}.enc.sha256"
+              echo "{\"level\":\"info\",\"event\":\"backup.completed\",\"encrypted\":true,\"file\":\"$${OUT}.enc\"}"
+            else
+              mv "$${TMP}" "$${OUT}"
+              sha256sum "$${OUT}" > "$${OUT}.sha256"
+              echo "{\"level\":\"info\",\"event\":\"backup.completed\",\"encrypted\":false,\"file\":\"$${OUT}\"}"
+            fi
+            find /backups -name "steam_score_*.sql.gz*" -mtime +"$${BACKUP_RETENTION_DAYS}" -delete
+          else
+            rm -f "$${TMP}"
+            echo "{\"level\":\"error\",\"event\":\"backup.failed\"}"
+          fi
+          sleep 86400
+        done
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - backend
+    logging: *default-logging
+
+networks:
+  tunnel:
+  backend:
+    internal: true
+  docker_proxy:
+    internal: true
+  observability:
+    internal: true
+
+volumes:
+  pg_data:
+  pg_backups:
+  redis_data:
+  loki_data:
+  alloy_data:
+  grafana_data:

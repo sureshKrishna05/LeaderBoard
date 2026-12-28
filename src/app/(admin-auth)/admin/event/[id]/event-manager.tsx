@@ -11,7 +11,6 @@ import { FadeIn } from "@/components/fade-in";
 import { BlurFade } from "@/components/reactbits/blur-fade";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
-import * as XLSX from "xlsx";
 
 interface Participant {
   id: string;
@@ -117,102 +116,35 @@ export function EventManager({
     setImporting(true);
     
     try {
-      const data = await file.arrayBuffer();
-      const workbook = XLSX.read(data);
-      const firstSheetName = workbook.SheetNames[0];
-      const worksheet = workbook.Sheets[firstSheetName];
-      const json: any[] = XLSX.utils.sheet_to_json(worksheet, { defval: "" });
+      const formData = new FormData();
+      formData.append("file", file);
 
-      if (json.length === 0) {
-        toast.error("File is empty or has no data rows.");
-        setImporting(false);
-        return;
-      }
+      const response = await fetch(`/api/events/${encodeURIComponent(eventId)}/import`, {
+        method: "POST",
+        body: formData,
+      });
 
-      
-      let skipped = 0;
-      const bulkData = [];
+      const result = (await response.json()) as {
+        error?: string;
+        added?: number;
+        skipped?: number;
+        results?: Participant[];
+      };
 
-      for (const rawRow of json) {
-        const row: Record<string, any> = {};
-        for (const [k, v] of Object.entries(rawRow)) {
-           // Safely normalize keys by removing spaces, parenthesis, ampersands, dashes and numbers
-           let normalizedKey = k.toLowerCase().replace(/ /g, "").replace(/\(/g, "").replace(/\)/g, "").replace(/&/g, "").replace(/-/g, "").replace(/[0-9]/g, "").replace(/\./g, "").trim();
-           row[normalizedKey] = v;
-        }
-
-        const teamName = row["teamname"] || row["name"] || row["participantname"] || "";
-        const projectTitle = row["projecttitle"] || row["projectname"] || row["proposedprojectinnovationtitle"] || "";
-        const projectCategory = row["category"] || row["selectyouraiinnovationtrack"] || row["selecttheme"] || "";
-        const registrationNumber = row["registrationid"] || row["registrationnumber"] || row["ditnumber"] || row["id"] || "";
-        const description = row["problem"] || row["whatproblemareyoutryingtosolve"] || row["description"] || "";
-        const summary = row["solution"] || row["whatisyourproposedsolution"] || row["summary"] || "";
-        
-        let members: string[] = [];
-        for (const [rawK, v] of Object.entries(rawRow)) {
-           const normK = rawK.toLowerCase().replace(/ /g, "").replace(/\(/g, "").replace(/\)/g, "").replace(/&/g, "").replace(/-/g, "").replace(/\./g, "").trim();
-           if (normK.includes("member") || normK.includes("leader")) {
-              if (v && String(v).trim()) {
-                 members.push(String(v).trim());
-              }
-           }
-        }
-        
-        if (members.length === 0) {
-           const genericName = row["participantname"] || row["name"] || row["names"] || "";
-           if (genericName) {
-              members = String(genericName).split(",").map(n => n.trim()).filter(Boolean);
-           }
-        }
-
-        members = Array.from(new Set(members));
-
-        if (!teamName && members.length === 0) {
-          skipped++;
-          continue;
-        }
-
-        const displayName = teamName || members[0] || "Unknown";
-        const isTeamEntry = members.length > 1 || (teamName && teamName.toLowerCase() !== (members[0] || "").toLowerCase());
-
-        bulkData.push({
-          name: displayName,
-          projectTitle: projectTitle,
-          projectCategory: projectCategory,
-          type: isTeamEntry ? "team" : "individual",
-          members: members,
-          registrationNumber: registrationNumber,
-          description: description,
-          summary: summary
-        });
-      }
-
-      const result = await addParticipantsBulk(eventId, bulkData);
-      
-      let added = 0;
-      let failed = 0;
-
-      if (result.error) {
-        toast.error(result.error);
+      if (!response.ok || result.error) {
+        toast.error(result.error || "Import failed.");
       } else {
-        added = result.added || 0;
-        failed = bulkData.length - added;
+        const added = result.added || 0;
+        const skipped = result.skipped || 0;
         setParticipants((prev) => [...prev, ...(result.results || [])]);
-      }
-      
-const msg = [`${added} imported`];
-      if (failed > 0) msg.push(`${failed} failed`);
-      if (skipped > 0) msg.push(`${skipped} skipped`);
-
-      if (added > 0) {
+        const msg = [`${added} imported`];
+        if (skipped > 0) msg.push(`${skipped} skipped`);
         toast.success(msg.join(", "));
         router.refresh();
-      } else {
-        toast.error(msg.join(", ") || "No participants found.");
       }
     } catch (error) {
       console.error(error);
-      toast.error("Error parsing file.");
+      toast.error("Error uploading workbook.");
     }
 
     setImporting(false);

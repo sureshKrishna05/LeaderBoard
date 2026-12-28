@@ -1,0 +1,553 @@
+"use server";
+
+import { and, desc, eq, gt, isNull } from "drizzle-orm";
+import { nanoid } from "nanoid";
+import { z } from "zod";
+import { db } from "@/db";
+import { events, judgeInvites, judgeSessions, judges } from "@/db/schema";
+import { getSessionUid } from "@/lib/actions/auth";
+import {
+  clearJudgeSessionCookie,
+  JUDGE_SESSION_TTL_SEC,
+  setJudgeSessionCookie,
+} from "@/lib/judge-auth";
+import {
+  checkRateLimit,
+  getRequestMeta,
+  rateLimitErrorMessage,
+} from "@/lib/rate-limit";
+import { entityIdSchema } from "@/lib/schemas";
+import { generateOpaqueToken, hashToken } from "@/lib/tokens";
+import { logger, scrubErrorMessage } from "@/lib/logger";
+
+const INVITE_TTL_HOURS_DEFAULT = 24;
+
+const createInviteSchema = z.object({
+  eventId: entityIdSchema,
+  displayName: z.string().trim().min(1, "Judge name is required").max(120),
+  assignedStageIds: z.array(entityIdSchema).max(20).optional().default([]),
+  expiresInHours: z.number().int().min(1).max(168).optional().default(INVITE_TTL_HOURS_DEFAULT),
+});
+
+const redeemInviteSchema = z.object({
+  inviteToken: z.string().trim().min(20).max(128).regex(/^[A-Za-z0-9_-]+$/),
+});
+
+const sharedEnrollmentSchema = z.object({
+  qrToken: z.string().trim().min(8).max(128).regex(/^[A-Za-z0-9_-]+$/),
+  displayName: z.string().trim().min(1, "Please enter your name").max(120),
+});
+
+async function requireOwnedEvent(eventId: string) {
+  const uid = await getSessionUid();
+  if (!uid) return { uid: null, meta: null, error: "Not authenticated" };
+
+  const meta = await getRequestMeta();
+  const rl = await checkRateLimit("admin", meta.ipKey, meta);
+  if (!rl.allowed) return { uid: null, meta, error: rateLimitErrorMessage(rl) };
+
+  const [eventRow] = await db
+    .select({ id: events.id, adminUid: events.adminUid, stages: events.stages })
+    .from(events)
+    .where(and(eq(events.id, eventId), eq(events.adminUid, uid)))
+    .limit(1);
+
+  if (!eventRow) return { uid: null, meta, error: "Event not found or unauthorized" };
+  return { uid, meta, eventRow, error: null };
+}
+
+/**
+ * Create a single-use, event-bound judge invitation.
+ * Only the SHA-256 digest is persisted; the raw token is returned ONCE to the owner (F-15).
+ */
+export async function createJudgeInvite(input: {
+  eventId: string;
+  displayName: string;
+  assignedStageIds?: string[];
+  expiresInHours?: number;
+}) {
+  const parsed = createInviteSchema.safeParse(input);
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0]?.message || "Invalid input" };
+  }
+
+  const owned = await requireOwnedEvent(parsed.data.eventId);
+  if (!owned.uid || !owned.eventRow) return { error: owned.error };
+
+  const { token, tokenHash } = generateOpaqueToken();
+  const judgeId = `j_${nanoid(12)}`;
+  const inviteId = `inv_${nanoid(12)}`;
+  const now = new Date();
+  const expiresAt = new Date(
+    now.getTime() + parsed.data.expiresInHours * 60 * 60 * 1000,
+  );
+
+  await db.transaction(async (tx) => {
+    await tx.insert(judges).values({
+      id: judgeId,
+      eventId: parsed.data.eventId,
+      displayName: parsed.data.displayName,
+      status: "approved",
+      assignedStageIds: parsed.data.assignedStageIds,
+      source: "invite",
+      approvedAt: now,
+    });
+
+    await tx.insert(judgeInvites).values({
+      id: inviteId,
+      eventId: parsed.data.eventId,
+      judgeId,
+      tokenHash,
+      expiresAt,
+      createdBy: owned.uid!,
+    });
+  });
+
+  logger.info(
+    {
+      event: "judge.invite_created",
+      eventId: parsed.data.eventId,
+      judgeId,
+      inviteId,
+      actorId: owned.uid,
+      requestId: owned.meta?.requestId,
+    },
+    "Judge invite created",
+  );
+
+  return {
+    success: true,
+    judgeId,
+    inviteId,
+    invitePath: `/invite/${token}`,
+    expiresAt: expiresAt.toISOString(),
+  };
+}
+
+/**
+ * Reissue a fresh invitation for an existing judge without duplicating scores.
+ * Revokes prior unredeemed invites for that judge.
+ */
+export async function reissueJudgeInvite(
+  eventId: string,
+  judgeId: string,
+  expiresInHours = INVITE_TTL_HOURS_DEFAULT,
+) {
+  const owned = await requireOwnedEvent(eventId);
+  if (!owned.uid) return { error: owned.error };
+
+  const [judge] = await db
+    .select({ id: judges.id })
+    .from(judges)
+    .where(and(eq(judges.eventId, eventId), eq(judges.id, judgeId)))
+    .limit(1);
+
+  if (!judge) return { error: "Judge not found" };
+
+  const { token, tokenHash } = generateOpaqueToken();
+  const inviteId = `inv_${nanoid(12)}`;
+  const now = new Date();
+  const expiresAt = new Date(
+    now.getTime() + Math.min(168, Math.max(1, expiresInHours)) * 60 * 60 * 1000,
+  );
+
+  await db.transaction(async (tx) => {
+    await tx
+      .update(judgeInvites)
+      .set({ revokedAt: now })
+      .where(
+        and(
+          eq(judgeInvites.eventId, eventId),
+          eq(judgeInvites.judgeId, judgeId),
+          isNull(judgeInvites.revokedAt),
+        ),
+      );
+
+    await tx
+      .update(judges)
+      .set({ status: "approved", revokedAt: null, approvedAt: now })
+      .where(and(eq(judges.eventId, eventId), eq(judges.id, judgeId)));
+
+    await tx.insert(judgeInvites).values({
+      id: inviteId,
+      eventId,
+      judgeId,
+      tokenHash,
+      expiresAt,
+      createdBy: owned.uid!,
+    });
+  });
+
+  logger.info(
+    {
+      event: "judge.invite_reissued",
+      eventId,
+      judgeId,
+      inviteId,
+      actorId: owned.uid,
+      requestId: owned.meta?.requestId,
+    },
+    "Judge invite reissued",
+  );
+
+  return {
+    success: true,
+    inviteId,
+    invitePath: `/invite/${token}`,
+    expiresAt: expiresAt.toISOString(),
+  };
+}
+
+/**
+ * Approve a pending judge who enrolled via the shared event QR code.
+ */
+export async function approveJudge(eventId: string, judgeId: string) {
+  const owned = await requireOwnedEvent(eventId);
+  if (!owned.uid) return { error: owned.error };
+
+  const [updated] = await db
+    .update(judges)
+    .set({ status: "approved", approvedAt: new Date(), revokedAt: null })
+    .where(and(eq(judges.eventId, eventId), eq(judges.id, judgeId)))
+    .returning({ id: judges.id });
+
+  if (!updated) return { error: "Judge not found" };
+
+  logger.info(
+    {
+      event: "judge.approved",
+      eventId,
+      judgeId,
+      actorId: owned.uid,
+      requestId: owned.meta?.requestId,
+    },
+    "Pending judge approved",
+  );
+
+  return { success: true };
+}
+
+/**
+ * Revoke a judge, all their active sessions, and any outstanding invites immediately.
+ */
+export async function revokeJudge(eventId: string, judgeId: string) {
+  const owned = await requireOwnedEvent(eventId);
+  if (!owned.uid) return { error: owned.error };
+
+  const now = new Date();
+  const [updated] = await db.transaction(async (tx) => {
+    const res = await tx
+      .update(judges)
+      .set({ status: "revoked", revokedAt: now })
+      .where(and(eq(judges.eventId, eventId), eq(judges.id, judgeId)))
+      .returning({ id: judges.id });
+
+    if (res.length > 0) {
+      await tx
+        .update(judgeSessions)
+        .set({ revokedAt: now })
+        .where(
+          and(
+            eq(judgeSessions.eventId, eventId),
+            eq(judgeSessions.judgeId, judgeId),
+            isNull(judgeSessions.revokedAt),
+          ),
+        );
+      await tx
+        .update(judgeInvites)
+        .set({ revokedAt: now })
+        .where(
+          and(
+            eq(judgeInvites.eventId, eventId),
+            eq(judgeInvites.judgeId, judgeId),
+            isNull(judgeInvites.revokedAt),
+          ),
+        );
+    }
+    return res;
+  });
+
+  if (!updated) return { error: "Judge not found" };
+
+  logger.info(
+    {
+      event: "judge.revoked",
+      eventId,
+      judgeId,
+      actorId: owned.uid,
+      requestId: owned.meta?.requestId,
+    },
+    "Judge and active sessions revoked",
+  );
+
+  return { success: true };
+}
+
+/**
+ * Rotate the shared event QR token (256-bit CSPRNG, only SHA-256 digest stored).
+ * Retires previous shared QR link immediately.
+ */
+export async function rotateSharedQrToken(eventId: string) {
+  const owned = await requireOwnedEvent(eventId);
+  if (!owned.uid) return { error: owned.error };
+
+  const { token, tokenHash } = generateOpaqueToken();
+  const [updated] = await db
+    .update(events)
+    .set({
+      qrToken: `rot_${nanoid(16)}`, // Placeholder — raw shared token is NOT stored
+      qrTokenHash: tokenHash,
+      qrTokenExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      qrTokenRevokedAt: null,
+    })
+    .where(and(eq(events.id, eventId), eq(events.adminUid, owned.uid)))
+    .returning({ id: events.id });
+
+  if (!updated) return { error: "Event not found or unauthorized" };
+
+  logger.info(
+    { event: "event.qr_rotated", eventId, actorId: owned.uid, requestId: owned.meta?.requestId },
+    "Shared event QR token rotated",
+  );
+
+  return { success: true, enrollmentPath: `/score/${token}` };
+}
+
+/**
+ * Explicit owner-controlled scoring pause independent of hiding results or rotating invites.
+ */
+export async function setScoringPaused(eventId: string, paused: boolean) {
+  const owned = await requireOwnedEvent(eventId);
+  if (!owned.uid) return { error: owned.error };
+
+  if (typeof paused !== "boolean") return { error: "Invalid pause flag" };
+
+  const [updated] = await db
+    .update(events)
+    .set({ scoringPaused: paused })
+    .where(and(eq(events.id, eventId), eq(events.adminUid, owned.uid)))
+    .returning({ id: events.id });
+
+  if (!updated) return { error: "Event not found or unauthorized" };
+
+  logger.info(
+    {
+      event: paused ? "event.scoring_paused" : "event.scoring_resumed",
+      eventId,
+      actorId: owned.uid,
+      requestId: owned.meta?.requestId,
+    },
+    paused ? "Event scoring paused" : "Event scoring resumed",
+  );
+
+  return { success: true, scoringPaused: paused };
+}
+
+/**
+ * Atomically redeem an individual judge invitation ONLY on explicit user confirmation
+ * (never on link preview GET). Concurrent redemptions allow exactly one winner (F-15).
+ */
+export async function redeemJudgeInvite(rawInviteToken: string) {
+  const meta = await getRequestMeta();
+  const rl = await checkRateLimit("enroll_ip", meta.ipKey, meta);
+  if (!rl.allowed) return { error: rateLimitErrorMessage(rl) };
+
+  const parsed = redeemInviteSchema.safeParse({ inviteToken: rawInviteToken });
+  if (!parsed.success) return { error: "Invalid invitation link" };
+
+  const tokenHash = hashToken(parsed.data.inviteToken);
+  const now = new Date();
+  const sessionExpiresAt = new Date(now.getTime() + JUDGE_SESSION_TTL_SEC * 1000);
+  const session = generateOpaqueToken();
+
+  try {
+    const result = await db.transaction(async (tx) => {
+      // Atomic conditional update guarantees single-use redemption even under race
+      const [claimed] = await tx
+        .update(judgeInvites)
+        .set({ redeemedAt: now })
+        .where(
+          and(
+            eq(judgeInvites.tokenHash, tokenHash),
+            isNull(judgeInvites.redeemedAt),
+            isNull(judgeInvites.revokedAt),
+            gt(judgeInvites.expiresAt, now),
+          ),
+        )
+        .returning({
+          eventId: judgeInvites.eventId,
+          judgeId: judgeInvites.judgeId,
+        });
+
+      if (!claimed) return null;
+
+      const [judge] = await tx
+        .select({ status: judges.status, displayName: judges.displayName })
+        .from(judges)
+        .where(eq(judges.id, claimed.judgeId))
+        .limit(1);
+
+      if (!judge || judge.status !== "approved") return null;
+
+      await tx.insert(judgeSessions).values({
+        tokenHash: session.tokenHash,
+        eventId: claimed.eventId,
+        judgeId: claimed.judgeId,
+        expiresAt: sessionExpiresAt,
+      });
+
+      return {
+        eventId: claimed.eventId,
+        judgeId: claimed.judgeId,
+        displayName: judge.displayName,
+      };
+    });
+
+    if (!result) {
+      logger.warn(
+        { event: "judge.invite_redeem_rejected", ip: meta.ip ?? undefined, requestId: meta.requestId },
+        "Judge invite redemption rejected",
+      );
+      return { error: "This invitation is invalid, expired, revoked, or already used." };
+    }
+
+    await setJudgeSessionCookie(result.eventId, session.token);
+
+    logger.info(
+      {
+        event: "judge.invite_redeemed",
+        eventId: result.eventId,
+        judgeId: result.judgeId,
+        requestId: meta.requestId,
+      },
+      "Judge invite redeemed",
+    );
+
+    return {
+      success: true,
+      eventId: result.eventId,
+      judgeId: result.judgeId,
+      redirectPath: `/score/${result.eventId}`,
+    };
+  } catch (err) {
+    logger.error(
+      { event: "judge.invite_redeem_error", requestId: meta.requestId, err: scrubErrorMessage(err) },
+      "Failed to redeem judge invite",
+    );
+    return { error: "Could not redeem invitation right now. Please try again." };
+  }
+}
+
+/**
+ * Shared event QR enrollment opens a PENDING judge record requiring owner approval
+ * before any score writes are permitted (score_integrity_contract).
+ */
+export async function requestSharedQrEnrollment(input: {
+  qrToken: string;
+  displayName: string;
+}) {
+  const meta = await getRequestMeta();
+  const rl = await checkRateLimit("enroll_ip", meta.ipKey, meta);
+  if (!rl.allowed) return { error: rateLimitErrorMessage(rl) };
+
+  const parsed = sharedEnrollmentSchema.safeParse(input);
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0]?.message || "Invalid enrollment request" };
+  }
+
+  const candidateHash = hashToken(parsed.data.qrToken);
+  const now = new Date();
+
+  const [eventRow] = await db
+    .select({
+      id: events.id,
+      qrTokenExpiresAt: events.qrTokenExpiresAt,
+      qrTokenRevokedAt: events.qrTokenRevokedAt,
+    })
+    .from(events)
+    .where(eq(events.qrTokenHash, candidateHash))
+    .limit(1);
+
+  if (
+    !eventRow ||
+    eventRow.qrTokenRevokedAt ||
+    (eventRow.qrTokenExpiresAt && eventRow.qrTokenExpiresAt <= now)
+  ) {
+    return { error: "This event QR code is invalid or expired." };
+  }
+
+  const judgeId = `j_${nanoid(12)}`;
+  const session = generateOpaqueToken();
+  const sessionExpiresAt = new Date(now.getTime() + JUDGE_SESSION_TTL_SEC * 1000);
+
+  await db.transaction(async (tx) => {
+    await tx.insert(judges).values({
+      id: judgeId,
+      eventId: eventRow.id,
+      displayName: parsed.data.displayName,
+      status: "pending", // Owner MUST approve before scoring is allowed!
+      source: "shared_qr",
+    });
+
+    await tx.insert(judgeSessions).values({
+      tokenHash: session.tokenHash,
+      eventId: eventRow.id,
+      judgeId,
+      expiresAt: sessionExpiresAt,
+    });
+  });
+
+  await setJudgeSessionCookie(eventRow.id, session.token);
+
+  logger.info(
+    {
+      event: "judge.enrollment_pending",
+      eventId: eventRow.id,
+      judgeId,
+      requestId: meta.requestId,
+    },
+    "Shared QR judge enrollment submitted for owner approval",
+  );
+
+  return {
+    success: true,
+    eventId: eventRow.id,
+    judgeId,
+    status: "pending" as const,
+    redirectPath: `/score/${eventRow.id}`,
+  };
+}
+
+export async function judgeSignOut(eventId: string) {
+  await clearJudgeSessionCookie(eventId);
+  return { success: true };
+}
+
+export async function listEventJudges(eventId: string) {
+  const owned = await requireOwnedEvent(eventId);
+  if (!owned.uid) return { error: owned.error, judges: [] };
+
+  const rows = await db
+    .select({
+      id: judges.id,
+      displayName: judges.displayName,
+      status: judges.status,
+      source: judges.source,
+      assignedStageIds: judges.assignedStageIds,
+      createdAt: judges.createdAt,
+      approvedAt: judges.approvedAt,
+      revokedAt: judges.revokedAt,
+    })
+    .from(judges)
+    .where(eq(judges.eventId, eventId))
+    .orderBy(desc(judges.createdAt));
+
+  return {
+    judges: rows.map((r) => ({
+      ...r,
+      createdAt: r.createdAt.toISOString(),
+      approvedAt: r.approvedAt?.toISOString() ?? null,
+      revokedAt: r.revokedAt?.toISOString() ?? null,
+    })),
+  };
+}

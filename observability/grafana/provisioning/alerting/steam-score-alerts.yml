@@ -1,0 +1,215 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: steam-score-security-and-ops
+    folder: Operations
+    interval: 1m
+    rules:
+      - uid: ss-alert-login-bruteforce
+        title: Repeated Failed Admin Logins
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Alerting
+        labels:
+          severity: warning
+          component: auth
+        annotations:
+          summary: "Repeated failed admin login attempts detected"
+          runbook: "docs/operator-runbook.md#brute-force-login"
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: loki
+            model:
+              expr: 'sum(count_over_time({service=~"app-1|app-2"} | json __error__="" | event="auth.login.failed" [5m]))'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [5] }
+
+      - uid: ss-alert-rate-limit-surge
+        title: Rate Limit Surge
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Alerting
+        labels:
+          severity: warning
+          component: rate-limit
+        annotations:
+          summary: "Elevated rate_limit.exceeded events"
+          runbook: "docs/operator-runbook.md#rate-limit-surge"
+        data:
+          - refId: A
+            relativeTimeRange: { from: 120, to: 0 }
+            datasourceUid: loki
+            model:
+              expr: 'sum by (bucket) (count_over_time({service=~"app-1|app-2"} | json __error__="" | event="rate_limit.exceeded" [2m]))'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [15] }
+
+      - uid: ss-alert-score-corrections
+        title: Repeated Score Corrections by Verified Judge
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Alerting
+        labels:
+          severity: warning
+          component: scoring
+        annotations:
+          summary: "Judge repeatedly overwriting submitted scores"
+          runbook: "docs/operator-runbook.md#score-corrections"
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: loki
+            model:
+              expr: 'sum by (judgeId, eventId) (count_over_time({service=~"app-1|app-2"} | json __error__="" | event="score.submitted" | isOverwrite="true" [5m]))'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [5] }
+
+      - uid: ss-alert-sse-churn
+        title: Live SSE Connection Churn
+        condition: C
+        for: 2m
+        noDataState: OK
+        execErrState: Alerting
+        labels:
+          severity: warning
+          component: sse
+        annotations:
+          summary: "High SSE connect churn or reconnect loop"
+          runbook: "docs/operator-runbook.md#sse-churn"
+        data:
+          - refId: A
+            relativeTimeRange: { from: 120, to: 0 }
+            datasourceUid: loki
+            model:
+              expr: 'sum(count_over_time({service=~"app-1|app-2"} | json __error__="" | event="sse.connected" [1m]))'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [150] }
+
+      - uid: ss-alert-server-errors
+        title: Unhandled Server Errors
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Alerting
+        labels:
+          severity: critical
+          component: app
+        annotations:
+          summary: "Unhandled Next.js http.request_error spike"
+          runbook: "docs/operator-runbook.md#server-errors"
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: loki
+            model:
+              expr: 'sum(count_over_time({service=~"app-1|app-2"} | json __error__="" | event="http.request_error" [5m]))'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [3] }
+
+      - uid: ss-alert-dependency-failure
+        title: Database or Redis Dependency Failures
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Alerting
+        labels:
+          severity: critical
+          component: infra
+        annotations:
+          summary: "Redis/PostgreSQL error or fail-closed limiter event"
+          runbook: "docs/operator-runbook.md#dependency-failure"
+        data:
+          - refId: A
+            relativeTimeRange: { from: 120, to: 0 }
+            datasourceUid: loki
+            model:
+              expr: 'sum(count_over_time({service=~"app-1|app-2"} | json __error__="" | event=~"rate_limit.redis_error|redis.error|redis.publish_failed|auth.session_check_error|score.submit_error|sse.snapshot_error" [2m]))'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [2] }
+
+      - uid: ss-alert-heavy-exports
+        title: Slow or Frequent Exports
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Alerting
+        labels:
+          severity: warning
+          component: export
+        annotations:
+          summary: "Large, slow, or unusually frequent XLSX/CSV exports"
+          runbook: "docs/operator-runbook.md#heavy-exports"
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: loki
+            model:
+              expr: 'sum(count_over_time({service=~"app-1|app-2"} | json __error__="" | event="export.completed" | (durationMs >= 3000 or rows >= 500) [10m]))'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [3] }
+
+      - uid: ss-alert-privileged-changes
+        title: Privileged Event or Auth Changes
+        condition: C
+        for: 0m
+        noDataState: OK
+        execErrState: Alerting
+        labels:
+          severity: info
+          component: audit
+        annotations:
+          summary: "Destructive admin action, judge revocation, or scoring pause/visibility change"
+          runbook: "docs/operator-runbook.md#privileged-changes"
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: loki
+            model:
+              expr: 'sum(count_over_time({service=~"app-1|app-2"} | json __error__="" | event=~"event.deleted|event.visibility_updated|event.scoring_paused|event.qr_rotated|auth.sessions_revoked_all|score.admin_correction" [5m]))'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }

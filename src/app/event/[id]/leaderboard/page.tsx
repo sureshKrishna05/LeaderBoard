@@ -1,6 +1,10 @@
-import { adminDb } from "@/lib/firebase-admin";
+import { getEventById, listParticipantsPublic } from "@/lib/queries";
+import { getSessionUid } from "@/lib/actions/auth";
+import { canViewResults } from "@/lib/visibility";
 import { notFound } from "next/navigation";
 import { LeaderboardView } from "./leaderboard-view";
+
+export const dynamic = "force-dynamic";
 
 interface Props {
   params: Promise<{ id: string }>;
@@ -8,29 +12,49 @@ interface Props {
 
 export default async function LeaderboardPage({ params }: Props) {
   const { id } = await params;
-  const doc = await adminDb.collection("events").doc(id).get();
-  if (!doc.exists) notFound();
+  const [event, sessionUid] = await Promise.all([
+    getEventById(id),
+    getSessionUid(),
+  ]);
+  if (!event) notFound();
 
-  const data = doc.data()!;
+  const isOwner = Boolean(sessionUid && sessionUid === event.adminUid);
+  const visible = canViewResults({
+    leaderboardMode: event.leaderboardMode,
+    visibilityVersion: event.visibilityVersion,
+    adminUid: event.adminUid,
+    sessionUid,
+    isOwner,
+  });
 
-  const participantsSnap = await adminDb
-    .collection("events")
-    .doc(id)
-    .collection("participants")
-    .get();
+  if (!visible) {
+    return (
+      <div className="min-h-dvh flex items-center justify-center p-6 text-center bg-background">
+        <div className="space-y-3 max-w-sm">
+          <div className="text-4xl">🔒</div>
+          <h1 className="text-xl font-semibold">Results Currently Hidden</h1>
+          <p className="text-sm text-muted-foreground">
+            The organizer will reveal scores for <strong>{event.name}</strong> soon.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const participantList = await listParticipantsPublic(id);
 
   const participants = Object.fromEntries(
-    participantsSnap.docs.map((p) => [
+    participantList.map((p) => [
       p.id,
-      p.data() as {
-        name: string;
-        projectTitle: string;
-        grade?: string;
-        location?: number;
-        table?: number;
-        type?: string;
-        members?: string[];
-        registrationNumber?: string;
+      {
+        name: p.name,
+        projectTitle: p.projectTitle,
+        grade: p.grade || undefined,
+        location: p.location,
+        table: p.table,
+        type: p.type,
+        members: p.members,
+        registrationNumber: p.registrationNumber || undefined,
       },
     ]),
   );
@@ -38,10 +62,10 @@ export default async function LeaderboardPage({ params }: Props) {
   return (
     <LeaderboardView
       eventId={id}
-      eventName={data.name as string}
-      leaderboardMode={data.leaderboardMode as string}
+      eventName={event.name}
+      leaderboardMode={event.leaderboardMode}
       participants={participants}
-      stages={data.stages || []}
+      stages={event.stages || []}
     />
   );
 }

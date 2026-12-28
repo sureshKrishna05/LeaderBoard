@@ -1,62 +1,42 @@
-import { adminDb } from "@/lib/firebase-admin";
-import { notFound } from "next/navigation";
+import {
+  getOwnedEventById,
+  listParticipantsPublic,
+  listScoresByEvent,
+} from "@/lib/queries";
+import { getSessionUid } from "@/lib/actions/auth";
+import { listEventJudges } from "@/lib/actions/judges";
+import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { AppHeader } from "@/components/app-header";
 import { EventManager } from "./event-manager";
 import { StageManager } from "./stage-manager";
 import { ExportButton } from "./export-button";
+import { EventControls } from "./event-controls";
+
+export const dynamic = "force-dynamic";
 
 interface Props {
   params: Promise<{ id: string }>;
 }
 
-async function getEvent(id: string) {
-  const doc = await adminDb.collection("events").doc(id).get();
-  if (!doc.exists) return null;
-
-  const data = doc.data()!;
-
-  const participantsSnap = await adminDb
-    .collection("events")
-    .doc(id)
-    .collection("participants")
-    .orderBy("createdAt")
-    .get();
-
-  const participants = participantsSnap.docs.map((p) => ({
-    id: p.id,
-    ...(p.data() as any),
-  }));
-
-  const scoresSnap = await adminDb
-    .collection("events")
-    .doc(id)
-    .collection("scores")
-    .get();
-
-  const judgeNames = new Set(
-    scoresSnap.docs.map((d) => d.data().judgeName as string),
-  );
-
-  return {
-    id: doc.id,
-    name: data.name as string,
-    date: data.date as string,
-    qrToken: data.qrToken as string,
-    status: data.status as string,
-    stages: data.stages || [],
-    participants,
-    scores: scoresSnap.docs.map(d => ({id: d.id, ...d.data()})),
-    scoreCount: scoresSnap.size,
-    judgeCount: judgeNames.size,
-  };
-}
-
 export default async function EventPage({ params }: Props) {
+  // Defense-in-depth auth check inside the page loader itself (F-17)
+  const uid = await getSessionUid();
+  if (!uid) redirect("/admin/login");
+
   const { id } = await params;
-  const event = await getEvent(id);
+  const event = await getOwnedEventById(id, uid);
   if (!event) notFound();
+
+  const [participants, scores, judgesResult] = await Promise.all([
+    // Public projection omits unnecessary private fields like parentEmail from RSC client props (F-23)
+    listParticipantsPublic(id),
+    listScoresByEvent(id, true),
+    listEventJudges(id),
+  ]);
+
+  const judgeNames = new Set(scores.map((d) => d.judgeName));
 
   return (
     <div className="min-h-dvh bg-background flex flex-col">
@@ -70,10 +50,10 @@ export default async function EventPage({ params }: Props) {
         {/* Stats */}
         <div className="mb-5">
           <p className="text-sm text-muted-foreground">
-            <span className="tabular-nums">{event.participants.length}</span>{" "}
+            <span className="tabular-nums">{participants.length}</span>{" "}
             participants ·{" "}
-            <span className="tabular-nums">{event.judgeCount}</span> judges ·{" "}
-            <span className="tabular-nums">{event.scoreCount}</span> scores
+            <span className="tabular-nums">{judgeNames.size}</span> judges ·{" "}
+            <span className="tabular-nums">{scores.length}</span> scores
           </p>
         </div>
 
@@ -93,15 +73,22 @@ export default async function EventPage({ params }: Props) {
               Leaderboard ↗
             </Button>
           </Link>
-          <ExportButton event={event} />
+          <ExportButton event={{ id: event.id, name: event.name }} />
         </div>
 
         <div className="space-y-8">
+          <EventControls
+            eventId={event.id}
+            initialMode={event.leaderboardMode as "hidden" | "live" | "revealed"}
+            initialPaused={event.scoringPaused}
+            initialJudges={judgesResult.judges || []}
+          />
+
           <StageManager eventId={event.id} initialStages={event.stages} />
-          
+
           <EventManager
             eventId={event.id}
-            initialParticipants={event.participants}
+            initialParticipants={participants}
           />
         </div>
       </div>

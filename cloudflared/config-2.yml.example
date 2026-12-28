@@ -1,0 +1,15 @@
+# Copy to cloudflared/config-2.yml (gitignored) and replace placeholders.
+# Connector 2 pairs exclusively with app-2.
+tunnel: YOUR_TUNNEL_UUID
+credentials-file: /etc/cloudflared/credentials.json
+loglevel: info
+metrics: 127.0.0.1:2000
+
+ingress:
+  - hostname: score.yourdomain.com
+    service: http://app-2:3000
+    originRequest:
+      connectTimeout: 10s
+      keepAliveTimeout: 90s
+      keepAliveConnections: 64
+  - service: http_status:404

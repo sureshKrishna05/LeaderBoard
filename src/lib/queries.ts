@@ -1,0 +1,303 @@
+import { asc, desc, eq, and, sql } from "drizzle-orm";
+import { db } from "@/db";
+import {
+  events,
+  participants,
+  scores,
+  type EventRow,
+  type ParticipantRow,
+  type ScoreRow,
+} from "@/db/schema";
+import { hashToken } from "@/lib/tokens";
+import type { Stage } from "@/lib/schemas";
+
+export interface PublicParticipant {
+  id: string;
+  name: string;
+  projectTitle: string;
+  type: string;
+  members: string[];
+  projectCategory: string;
+  registrationNumber: string;
+  description: string;
+  summary: string;
+  grade: string;
+  table: number | undefined;
+  location: number | undefined;
+  createdAt: string;
+}
+
+export interface AdminParticipant extends PublicParticipant {
+  parentEmail: string;
+  needsOutlet: boolean;
+}
+
+export interface MappedScore {
+  id: string;
+  participantId: string;
+  judgeId: string | null;
+  judgeName: string;
+  stageId: string;
+  criteriaScores: Record<string, number>;
+  feedback: string;
+  total: number;
+  noShow: boolean;
+  revision: number;
+  submittedAt: string;
+}
+
+export interface MappedEvent {
+  id: string;
+  name: string;
+  date: string;
+  status: string;
+  adminUid: string;
+  leaderboardMode: string;
+  visibilityVersion: number;
+  scoringPaused: boolean;
+  stages: Stage[];
+  createdAt: string;
+}
+
+export function mapPublicParticipant(row: ParticipantRow): PublicParticipant {
+  return {
+    id: row.id,
+    name: row.name,
+    projectTitle: row.projectTitle,
+    type: row.type,
+    members: row.members ?? [],
+    projectCategory: row.projectCategory,
+    registrationNumber: row.registrationNumber,
+    description: row.description,
+    summary: row.summary,
+    grade: row.grade,
+    table: row.tableNumber ?? undefined,
+    location: row.locationNumber ?? undefined,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export function mapAdminParticipant(row: ParticipantRow): AdminParticipant {
+  return {
+    ...mapPublicParticipant(row),
+    parentEmail: row.parentEmail,
+    needsOutlet: row.needsOutlet,
+  };
+}
+
+export function mapScore(row: ScoreRow, includeFeedback = true): MappedScore {
+  return {
+    id: row.id,
+    participantId: row.participantId,
+    judgeId: row.judgeId ?? null,
+    judgeName: row.judgeName,
+    stageId: row.stageId,
+    criteriaScores: row.criteriaScores ?? {},
+    feedback: includeFeedback ? row.feedback : "",
+    total: row.total,
+    noShow: row.noShow,
+    revision: row.revision,
+    submittedAt: row.submittedAt.toISOString(),
+  };
+}
+
+export function mapEvent(row: EventRow): MappedEvent {
+  return {
+    id: row.id,
+    name: row.name,
+    date: row.date,
+    status: row.status,
+    adminUid: row.adminUid,
+    leaderboardMode: row.leaderboardMode,
+    visibilityVersion: row.visibilityVersion,
+    scoringPaused: row.scoringPaused,
+    stages: row.stages ?? [],
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export async function listEventsForAdmin(adminUid: string) {
+  return db
+    .select({
+      id: events.id,
+      name: events.name,
+      date: events.date,
+      status: events.status,
+      leaderboardMode: events.leaderboardMode,
+      scoringPaused: events.scoringPaused,
+      createdAt: events.createdAt,
+      participantCount: sql<number>`cast((select count(*) from participants p where p.event_id = ${events.id}) as int)`,
+      scoreCount: sql<number>`cast((select count(*) from scores s where s.event_id = ${events.id}) as int)`,
+    })
+    .from(events)
+    .where(eq(events.adminUid, adminUid))
+    .orderBy(desc(events.createdAt));
+}
+
+export async function getEventById(id: string): Promise<MappedEvent | null> {
+  const [row] = await db.select().from(events).where(eq(events.id, id)).limit(1);
+  return row ? mapEvent(row) : null;
+}
+
+export async function getOwnedEventById(
+  id: string,
+  adminUid: string,
+): Promise<MappedEvent | null> {
+  const [row] = await db
+    .select()
+    .from(events)
+    .where(and(eq(events.id, id), eq(events.adminUid, adminUid)))
+    .limit(1);
+  return row ? mapEvent(row) : null;
+}
+
+export async function getEventBySharedQrToken(
+  rawToken: string,
+): Promise<MappedEvent | null> {
+  const tokenHash = hashToken(rawToken);
+  const now = new Date();
+  const [row] = await db
+    .select()
+    .from(events)
+    .where(eq(events.qrTokenHash, tokenHash))
+    .limit(1);
+
+  if (!row) return null;
+  if (row.qrTokenRevokedAt) return null;
+  if (row.qrTokenExpiresAt && row.qrTokenExpiresAt <= now) return null;
+  return mapEvent(row);
+}
+
+export async function listParticipantsPublic(
+  eventId: string,
+): Promise<PublicParticipant[]> {
+  const rows = await db
+    .select()
+    .from(participants)
+    .where(eq(participants.eventId, eventId))
+    .orderBy(asc(participants.createdAt));
+  return rows.map(mapPublicParticipant);
+}
+
+export async function listParticipantsForAdmin(
+  eventId: string,
+  adminUid: string,
+): Promise<AdminParticipant[]> {
+  const owned = await getOwnedEventById(eventId, adminUid);
+  if (!owned) return [];
+  const rows = await db
+    .select()
+    .from(participants)
+    .where(eq(participants.eventId, eventId))
+    .orderBy(asc(participants.createdAt));
+  return rows.map(mapAdminParticipant);
+}
+
+export async function getParticipantPublic(
+  eventId: string,
+  participantId: string,
+): Promise<PublicParticipant | null> {
+  const [row] = await db
+    .select()
+    .from(participants)
+    .where(
+      and(eq(participants.eventId, eventId), eq(participants.id, participantId)),
+    )
+    .limit(1);
+  return row ? mapPublicParticipant(row) : null;
+}
+
+export async function listScoresByEvent(
+  eventId: string,
+  includeFeedback = false,
+): Promise<MappedScore[]> {
+  const rows = await db
+    .select()
+    .from(scores)
+    .where(eq(scores.eventId, eventId));
+  return rows.map((r) => mapScore(r, includeFeedback));
+}
+
+export async function listScoresByJudge(
+  eventId: string,
+  judgeId: string,
+): Promise<MappedScore[]> {
+  const rows = await db
+    .select()
+    .from(scores)
+    .where(and(eq(scores.eventId, eventId), eq(scores.judgeId, judgeId)));
+  return rows.map((r) => mapScore(r, true));
+}
+
+export async function getJudgeScoreForParticipantStage(
+  eventId: string,
+  judgeId: string,
+  stageId: string,
+  participantId: string,
+): Promise<MappedScore | null> {
+  const [row] = await db
+    .select()
+    .from(scores)
+    .where(
+      and(
+        eq(scores.eventId, eventId),
+        eq(scores.judgeId, judgeId),
+        eq(scores.stageId, stageId),
+        eq(scores.participantId, participantId),
+      ),
+    )
+    .limit(1);
+  return row ? mapScore(row, true) : null;
+}
+
+export async function listScoresByParticipant(
+  eventId: string,
+  participantId: string,
+  includeFeedback = false,
+): Promise<MappedScore[]> {
+  const rows = await db
+    .select()
+    .from(scores)
+    .where(
+      and(eq(scores.eventId, eventId), eq(scores.participantId, participantId)),
+    );
+  return rows.map((r) => mapScore(r, includeFeedback));
+}
+
+// Short-TTL coalesced snapshot cache keyed by eventId + visibilityVersion (performance requirement)
+const SNAPSHOT_TTL_MS = 1500;
+const snapshotCache = new Map<
+  string,
+  { expiresAt: number; promise: Promise<MappedScore[]> }
+>();
+
+export function invalidatePublicSnapshot(eventId: string) {
+  for (const key of snapshotCache.keys()) {
+    if (key.startsWith(`${eventId}:`)) snapshotCache.delete(key);
+  }
+}
+
+export async function getCoalescedPublicScoresSnapshot(
+  eventId: string,
+  visibilityVersion: number,
+): Promise<MappedScore[]> {
+  const key = `${eventId}:${visibilityVersion}`;
+  const now = Date.now();
+  const cached = snapshotCache.get(key);
+  if (cached && cached.expiresAt > now) {
+    return cached.promise;
+  }
+
+  // Bound map growth
+  if (snapshotCache.size > 200) {
+    snapshotCache.clear();
+  }
+
+  const promise = listScoresByEvent(eventId, false).catch((err) => {
+    snapshotCache.delete(key);
+    throw err;
+  });
+
+  snapshotCache.set(key, { expiresAt: now + SNAPSHOT_TTL_MS, promise });
+  return promise;
+}
