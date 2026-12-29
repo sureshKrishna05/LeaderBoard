@@ -342,7 +342,9 @@ services:
     logging: *default-logging
 
   backup:
-    image: postgres:16-alpine
+    build:
+      context: .
+      target: backup
     profiles: ["backup"]
     restart: unless-stopped
     security_opt:
@@ -361,7 +363,6 @@ services:
       - -c
       - |
         set -euo pipefail
-        apk add --no-cache openssl >/dev/null 2>&1 || true
         while true; do
           TS=$$(date -u +%Y%m%dT%H%M%SZ)
           TMP="/backups/.steam_score_$${TS}.tmp"

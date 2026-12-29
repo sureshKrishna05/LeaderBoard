@@ -50,3 +50,7 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=25s --retries=3 \
   CMD wget -qO- http://127.0.0.1:3000/api/health/ready || exit 1
 
 CMD ["node", "server.js"]
+
+# 5. Minimal isolated backup runner (preinstalls openssl at build time for offline backend network)
+FROM postgres:16-alpine AS backup
+RUN apk add --no-cache openssl
