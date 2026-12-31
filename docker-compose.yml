@@ -192,7 +192,7 @@ services:
     logging: *default-logging
 
   cloudflared-1:
-    image: cloudflare/cloudflared:2025.2.1
+    image: cloudflare/cloudflared:2026.12.2
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -214,7 +214,7 @@ services:
     logging: *default-logging
 
   cloudflared-2:
-    image: cloudflare/cloudflared:2025.2.1
+    image: cloudflare/cloudflared:2026.12.2
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -253,7 +253,7 @@ services:
       VOLUMES: "0"
       SECRETS: "0"
       CONFIGS: "0"
-      NETWORKS: "0"
+      NETWORKS: "1"
       BUILD: "0"
       COMMIT: "0"
       DISTRIBUTION: "0"

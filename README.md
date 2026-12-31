@@ -1,153 +1,161 @@
-# DIT Leaderboard
+# DIT Leaderboard (`dit-leaderboard`)
 
-QR code-based scoring for STEM competitions. Judges scan a QR code, enter their name, and start scoring in under 10 seconds. No accounts, no app downloads, no training.
+Self-hosted real-time competition scoring built with **Next.js 16**, **PostgreSQL 16 (Drizzle ORM)**, **Redis 7**, **Docker Compose**, **Cloudflare Tunnel (HA)**, and **Grafana / Loki / Alloy** observability.
 
-Built for science fairs, robotics competitions, and hackathons.
+Judges redeem a single-use invite link (or await approval from a shared event QR), score dynamically configured stages and criteria, and scores stream live to the leaderboard over Server-Sent Events (SSE) backed by Redis Pub/Sub.
 
 ---
 
-## How It Works
+## Architecture
 
 ```
-Admin creates event → Prints QR code → Judges scan & score → Leaderboard updates live
+Public Internet (HTTPS / SSE)
+  └── Cloudflare Edge (TLS · DDoS · WAF Rate Limits · Tunnel Load Balancing)
+        ├── cloudflared-1 (config-1.yml) ──► app-1:3000 ─┐
+        └── cloudflared-2 (config-2.yml) ──► app-2:3000 ─┤
+                                                         ├── PostgreSQL 16 (backend internal)
+                                                         └── Redis 7 (Pub/Sub + Rate Limiting)
+
+Localhost-Only Observability (127.0.0.1 on server)
+  docker-socket-proxy (read-only) ──► Alloy ──► Loki (127.0.0.1:3100) ◄── Grafana (127.0.0.1:3001)
 ```
 
-1. **Admin** logs in, creates an event, and adds participants (individually, as teams, or via CSV import)
-2. **Admin** prints or shares the QR code for the event
-3. **Judges** scan the QR code on their phone, enter their name, review the scoring rubric, and start scoring
-4. **Scores** appear on the live leaderboard in real-time with ribbon assignments
-5. **Participants** get shareable score cards with radar charts and judge feedback
+- **No Nginx** and **zero open HTTP/HTTPS host ports** (`80/443/3000/5432/6379/2000` stay closed).
+- **2 paired `cloudflared` connectors** (`2026.12.2`) provide automatic load balancing and failover across `app-1` and `app-2`.
+- **Single-user PostgreSQL admin auth** (`scrypt` hash + SHA-256–hashed revocable sessions).
+- **Event-bound opaque judge sessions** (256-bit single-use `/invite/<token>` links, pending approval for shared QR, scoring pause independent of hiding results, idempotency keys, optimistic revision locking, append-only `score_revisions`, and transactional `score_outbox`).
 
-## Features
+---
 
-- **Zero-friction judge onboarding** - scan QR, enter name, score. No accounts needed
-- **4 scoring categories** - Creativity, Thoroughness, Clarity, Student Independence (1-5 scale)
-- **Traffic light score buttons** - red (1-2), amber (3), green (4-5) for intuitive scoring
-- **Scoring rubric** - judges acknowledge the rubric before scoring (Advanced / Competent / Developing)
-- **Individual & team support** - teams of up to 4 members with auto-naming
-- **CSV import** - bulk import participants from spreadsheets (supports quoted fields, auto-detects teams)
-- **Live leaderboard** - real-time score updates with reveal mode animation
-- **Ribbon assignments** - Outstanding (16-20), Achievement (9-15), Participation (1-8)
-- **Shareable score cards** - radar charts, category breakdowns, judge feedback quotes, OG images
-- **Edit everything** - inline edit for all participant details after import
-- **PWA** - installable on mobile, works offline
-- **Animated UI** - framer-motion, React Bits (ShinyText, SplitText, BlurFade, Magnet, SpotlightCard)
-- **106 tests** - 26 unit (Vitest) + 80 E2E (Playwright)
+## Key Features
+
+- **Dynamic stages & criteria** — configure multiple scoring stages and per-criterion max points in the Admin UI.
+- **Hardened judge onboarding** — one-time invitation links (never burned by link previews) or shared QR enrollment with owner approval; revoke/reissue without losing scores.
+- **Real-time leaderboard** — SSE + Redis Pub/Sub with 15 s heartbeats, visibility enforcement (`hidden` / `live` / `revealed`), and instant stream termination on hide.
+- **Independent scoring pause** — pause/resume writes cleanly without losing judges' unsent drafts.
+- **Safe spreadsheet import & export** — powered by `exceljs` (replaces legacy `xlsx`) with bounded server-side parsing (`/api/events/[eventId]/import`), formula-safe literal string XLSX exports, and neutralized CSV exports (`/api/events/[eventId]/export`).
+- **PWA (network-only for sensitive routes)** — versioned custom `public/sw.js` caches only immutable static assets and purges legacy caches on activation/logout.
+- **Security & rate limiting** — dual-layer Cloudflare WAF + Redis Lua rate limits (`cf-connecting-ip`), structured Pino JSON logs with route-template redaction, CSP Report-Only, HSTS, COOP, and non-root read-only containers.
+- **Encrypted nightly backups** — optional `backup` Compose profile (`pg_dump` + gzip + optional AES-256-CBC encryption + SHA-256 checksum).
+
+---
 
 ## Tech Stack
 
-- **Next.js 14+** (App Router, Server Components, Server Actions)
-- **shadcn/ui** (Card, Button, Input, Sheet, Dialog, Badge, Sonner)
-- **Firebase** (Firestore + Auth, local Emulator Suite for dev)
-- **Tailwind CSS 4**
-- **TypeScript**
-- **Zod** (schema validation)
-- **Recharts** (radar charts, bar charts)
-- **react-qr-code** (QR code generation)
-- **framer-motion** (animations)
-- **Playwright** (E2E tests)
-- **Vitest** (unit tests)
+- **Framework:** Next.js 16.2.1 (App Router, Turbopack, Standalone output, `src/proxy.ts`), React 19, TypeScript
+- **Database:** PostgreSQL 16 + Drizzle ORM (`drizzle-kit` versioned migrations)
+- **Cache / Pub/Sub / Rate Limiting:** Redis 7 (`ioredis`)
+- **Validation & Logging:** Zod 4, Pino, `exceljs`
+- **UI:** Tailwind CSS 4, shadcn/ui, framer-motion, Recharts, `react-qr-code`
+- **Infrastructure:** Docker Compose, Cloudflare Tunnel (`cloudflared:2026.12.2`), `docker-socket-proxy:0.3.0`
+- **Observability:** Grafana 11, Loki 3, Grafana Alloy v1.5 (8 provisioned LogQL alert groups)
+- **Testing:** Vitest (unit/regression), Playwright (E2E), `k6` (staged load tests)
 
-## Getting Started
+---
+
+## Quick Start (Self-Hosted Deployment)
 
 ### Prerequisites
 
-- Node.js 20+
-- Java 11+ (for Firebase Emulator)
-- Firebase CLI (`npm install -g firebase-tools`)
+- Linux server (Debian 12/13 or Ubuntu 24.04) with Docker + Docker Compose plugin
+- `cloudflared` installed and authenticated (`cloudflared tunnel login`)
+- Domain managed on Cloudflare DNS
 
-### Setup
+### 1. Create a Dedicated Cloudflare Tunnel
 
 ```bash
-# Clone and install
-git clone <repo-url>
-cd dit-leaderboard
+cloudflared tunnel create dit-leaderboard
+cloudflared tunnel route dns dit-leaderboard score.yourdomain.com
+
+cp ~/.cloudflared/<NEW_TUNNEL_UUID>.json cloudflared/credentials.json
+sudo chown 65532:65532 cloudflared/credentials.json
+sudo chmod 600 cloudflared/credentials.json
+
+cp cloudflared/config-1.yml.example cloudflared/config-1.yml
+cp cloudflared/config-2.yml.example cloudflared/config-2.yml
+# Replace YOUR_TUNNEL_UUID and score.yourdomain.com in both files
+```
+
+### 2. Configure Environment
+
+```bash
+cp .env.example .env
+chmod 600 .env
+```
+
+Fill in strong unique secrets (see `.env.example` for every field):
+- `POSTGRES_PASSWORD` (owner/migration role `steam_owner`)
+- `POSTGRES_APP_PASSWORD` (runtime DML-only role `steam_app`)
+- `REDIS_PASSWORD`
+- `ADMIN_PASSWORD` (minimum **14 characters**; passphrases recommended)
+- `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` (`openssl rand -base64 32` — shared across replicas)
+- `BACKUP_PASSPHRASE` (optional AES-256 encryption for backups)
+- `GRAFANA_ADMIN_PASSWORD`
+
+### 3. Launch the Stack
+
+```bash
+docker compose up -d --build
+docker compose --profile backup up -d backup   # optional nightly backups
+docker compose ps
+```
+
+### 4. Access Services
+
+| Service | Address |
+| --- | --- |
+| **Web App (public via Cloudflare Tunnel)** | `https://score.yourdomain.com` |
+| **Grafana (localhost-only)** | `http://127.0.0.1:3001` (use SSH tunnel) |
+| **Loki API (localhost-only, no UI)** | `http://127.0.0.1:3100/ready` |
+| **Liveness Probe** | `/api/health` |
+| **Readiness Probe (internal only)** | `/api/health/ready` |
+
+SSH tunnel to Grafana from your laptop:
+
+```bash
+ssh -p <ssh-port> -L 3001:127.0.0.1:3001 <user>@<server-ip>
+```
+
+---
+
+## Local Development & Verification
+
+```bash
 npm install
 
-# Start Firebase Emulator
-firebase emulators:start
+# Database migrations & initial admin bootstrap (requires local PostgreSQL)
+npm run db:generate
+npm run db:migrate
+npm run db:bootstrap-admin
 
-# Seed test data (in another terminal)
-npx tsx scripts/seed.ts
-
-# Start dev server
+# Dev server & checks
 npm run dev
+npx tsc --noEmit
+npx vitest run
+npm run build
 ```
 
-### Local URLs
+### Staged Load Testing (`k6`)
 
-|                 |                                      |
-| --------------- | ------------------------------------ |
-| **App**         | http://localhost:3000                |
-| **Judge URL**   | http://localhost:3000/score/fair2026 |
-| **Emulator UI** | http://localhost:4000                |
-
-### Environment Variables
-
-Copy `.env.example` to `.env.local` and fill in your values:
-
-```env
-NEXT_PUBLIC_FIREBASE_API_KEY=your-api-key
-NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=your-project.firebaseapp.com
-NEXT_PUBLIC_FIREBASE_PROJECT_ID=your-project-id
-NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET=your-project.appspot.com
-NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=000000000000
-NEXT_PUBLIC_FIREBASE_APP_ID=your-app-id
-NEXT_PUBLIC_USE_EMULATOR=true
-ADMIN_PASSWORD=your-secure-password
-```
-
-## CSV Import Format
-
-Supports two formats:
-
-**Hackathon format** (comma-separated with quoted team names):
-
-```csv
-Email,Power Needed,Location,Table,ParticipantNames,TeamCount,Grade(s),Teacher(s),Project Name,Project Category
-parent@email.com,-,1,1,Student Name,1,K,Teacher Name,My Project,Science
-parent@email.com,-,4,1,"Student A, Student B",2,K,Teacher Name,Team Project,Science
-```
-
-**Simple format:**
-
-```csv
-Name, Project Title, Grade
-Student Name, Volcano Simulation, 6th
-```
-
-Teams are auto-detected when `TeamCount > 1` or names contain commas. Teams without a project name get auto-named `Team#Location`.
-
-## Scoring Rubric
-
-| Criteria                 | Advanced (4-5)                          | Competent (3)          | Developing (1-2)           |
-| ------------------------ | --------------------------------------- | ---------------------- | -------------------------- |
-| **Creativity**           | New concept beyond grade level          | Concept at grade level | Concept below grade level  |
-| **Thoroughness**         | Thorough explanation                    | Some explanation       | Very little explanation    |
-| **Clarity**              | Visually appealing, clear demo          | Clear presentation     | Basic/unclear presentation |
-| **Student Independence** | Understands concepts, answers questions | Some understanding     | Cannot answer questions    |
-
-**Ribbon Awards:**
-
-- **Outstanding** (16-20 points)
-- **Achievement** (9-15 points)
-- **Participation** (1-8 points)
-
-## Running Tests
+Run inside the server's private `dit-leaderboard_tunnel` network against a disposable test event:
 
 ```bash
-# Unit tests
-npx vitest run
+# Conservative ramp up to 500 VUs
+bash tests/load/run-load-test.sh http://app-1:3000 <TEST_EVENT_ID> false
 
-# E2E tests (requires dev server + emulators running)
-npx playwright test
-
-# E2E in headed mode (visible browser)
-npx playwright test --headed
-
-# Specific test file
-npx playwright test e2e/csv-import.spec.ts
+# Opt-in ramp up to 1,000 VUs (watch `docker stats` in a second terminal)
+bash tests/load/run-load-test.sh http://app-1:3000 <TEST_EVENT_ID> true
 ```
+
+---
+
+## Documentation
+
+- [docs/operator-runbook.md](docs/operator-runbook.md) — judge onboarding, cutover, rollback, encrypted backup/restore drill, session revocation, secret rotation, and alert runbooks
+- [docs/cloudflare-setup.md](docs/cloudflare-setup.md) — Cloudflare Dashboard WAF/TLS/Bot settings
+- [docs/remediation-report.md](docs/remediation-report.md) — security & integrity remediation status (F-01 through F-23)
+
+---
 
 ## Project Structure
 
@@ -157,31 +165,25 @@ dit-leaderboard/
 │   ├── app/
 │   │   ├── page.tsx                          # Landing page
 │   │   ├── admin/login/                      # Admin login
-│   │   ├── (admin-auth)/admin/               # Auth-gated admin routes
-│   │   │   ├── dashboard/                    # Event list
-│   │   │   └── event/[id]/                   # Event management + QR sheet
-│   │   ├── score/[token]/                    # Judge scoring flow
-│   │   ├── event/[id]/leaderboard/           # Live leaderboard
-│   │   └── card/[eventId]/[participantId]/   # Score cards + OG images
-│   ├── components/
-│   │   ├── app-header.tsx                    # Mobile app header
-│   │   ├── score-input.tsx                   # 1-5 traffic light buttons
-│   │   ├── score-form.tsx                    # Bottom sheet score form
-│   │   ├── participant-card.tsx              # Participant list item
-│   │   ├── rubric-modal.tsx                  # Judge rubric acknowledgment
-│   │   ├── edit-participant-dialog.tsx        # Edit participant dialog
-│   │   └── reactbits/                        # React Bits animations
-│   ├── lib/
-│   │   ├── firebase.ts                       # Client SDK
-│   │   ├── firebase-admin.ts                 # Admin SDK
-│   │   ├── schemas.ts                        # Zod schemas + rubric + ribbons
-│   │   ├── aggregate.ts                      # Score aggregation
-│   │   └── actions/                          # Server Actions
-│   └── hooks/                                # React hooks
-├── scripts/seed.ts                           # Emulator seed data
-├── e2e/                                      # Playwright E2E tests
-├── __tests__/                                # Vitest unit tests
-└── public/                                   # PWA manifest + icons
+│   │   ├── (admin-auth)/admin/               # Auth-gated dashboard, event manager, QR/invites
+│   │   ├── invite/[token]/                   # Explicit one-time judge invite redemption
+│   │   ├── score/[token]/                    # Verified judge list / shared QR enrollment
+│   │   ├── event/[id]/leaderboard/           # Live SSE leaderboard
+│   │   ├── card/[eventId]/[participantId]/   # Shareable score cards + OG image
+│   │   └── api/                              # Health, scores, SSE stream, import, export
+│   ├── db/                                   # Drizzle schema, migrations, roles, admin bootstrap
+│   ├── lib/                                  # Actions, auth, rate-limit, Redis, outbox, visibility, logger
+│   ├── hooks/                                # useScores (SSE EventSource client)
+│   ├── components/                           # UI components & service worker registration
+│   ├── proxy.ts                              # Next.js 16 proxy (headers, request ID, redacted logs)
+│   └── instrumentation.ts                    # Startup env validation & error logging
+├── cloudflared/                              # Connector config examples (secrets gitignored)
+├── observability/                            # Loki, Alloy, Grafana dashboard & alert provisioning
+├── tests/load/                               # Staged k6 load-test scripts
+├── docs/                                     # Runbook, Cloudflare guide, remediation report
+├── Dockerfile                                # Multi-stage standalone + migrator + backup images
+├── docker-compose.yml                        # Full self-hosted stack
+└── public/                                   # Custom static-only sw.js, manifest, icons
 ```
 
 ## License
