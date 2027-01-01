@@ -26,10 +26,23 @@ export function useScores(eventId: string) {
     let cancelled = false;
     let source: EventSource | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let rafId: number | null = null;
     let attempt = 0;
     let lastOutboxId = 0;
     let visibilityVersion = 0;
     const scoreMap = new Map<string, StreamScore>();
+
+    // Coalesce rapid bursts of SSE score updates to at most one React render per frame
+    const flushScores = () => {
+      if (cancelled || rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        if (!cancelled) {
+          setScores(Array.from(scoreMap.values()));
+          setError(null);
+        }
+      });
+    };
 
     const clearRetry = () => {
       if (retryTimer) {
@@ -116,8 +129,7 @@ export function useScores(eventId: string) {
               return;
             }
             scoreMap.set(key, payload.score);
-            setScores(Array.from(scoreMap.values()));
-            setError(null);
+            flushScores();
           }
         } catch (err) {
           console.error("Failed to parse score update:", err);
@@ -163,6 +175,10 @@ export function useScores(eventId: string) {
     return () => {
       cancelled = true;
       clearRetry();
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
       if (source) {
         source.close();
         source = null;

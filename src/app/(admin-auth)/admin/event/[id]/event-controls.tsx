@@ -1,9 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
-import { Users } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { Eye, EyeOff, Pause, Play, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { updateLeaderboardMode } from "@/lib/actions/events";
 import { setScoringPaused } from "@/lib/actions/judges";
@@ -13,16 +11,13 @@ export function EventControls({
   eventId,
   initialMode,
   initialPaused,
-  judgeCount,
-  pendingCount,
-  accountCount,
 }: {
   eventId: string;
   initialMode: "hidden" | "live" | "revealed";
   initialPaused: boolean;
-  judgeCount: number;
-  pendingCount: number;
-  accountCount: number;
+  judgeCount?: number;
+  pendingCount?: number;
+  accountCount?: number;
 }) {
   const [mode, setMode] = useState(initialMode);
   const [paused, setPaused] = useState(initialPaused);
@@ -37,7 +32,7 @@ export function EventControls({
       return;
     }
     setMode(next);
-    toast.success(`Leaderboard set to ${next}`);
+    toast.success(`Leaderboard: ${next}`);
   }
 
   async function handleTogglePause() {
@@ -53,63 +48,73 @@ export function EventControls({
   }
 
   return (
-    <div className="bg-card border rounded-xl p-5 shadow-sm space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold">Visibility &amp; Pause Controls</h2>
-          <p className="text-xs text-muted-foreground">
-            Scoring pause, result visibility, and judge access are independent controls.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {(["hidden", "live", "revealed"] as const).map((m) => (
-            <Button
-              key={m}
-              size="sm"
-              variant={mode === m ? "default" : "outline"}
-              disabled={busy}
-              onClick={() => handleModeChange(m)}
-            >
-              {m === "hidden" ? "Hide Results" : m === "live" ? "Live" : "Revealed"}
-            </Button>
-          ))}
-          <Button
-            size="sm"
-            variant={paused ? "destructive" : "outline"}
-            disabled={busy}
-            onClick={handleTogglePause}
-          >
-            {paused ? "Resume Scoring" : "Pause Scoring"}
-          </Button>
+    <div className="bg-card border rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="space-y-1">
+          <p className="text-xs font-medium text-muted-foreground">Results</p>
+          <div className="flex gap-1 p-1 bg-muted rounded-lg">
+            {(
+              [
+                { id: "hidden", label: "Hidden", Icon: EyeOff },
+                { id: "live", label: "Live", Icon: Eye },
+                { id: "revealed", label: "Final", Icon: Sparkles },
+              ] as const
+            ).map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                disabled={busy}
+                onClick={() => handleModeChange(id)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer disabled:opacity-50 ${
+                  mode === id
+                    ? "bg-background shadow-sm text-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <Users className="w-4 h-4 text-muted-foreground" />
-          <span className="font-medium tabular-nums">
-            {judgeCount} {judgeCount === 1 ? "judge" : "judges"}
+      <div className="space-y-1">
+        <p className="text-xs font-medium text-muted-foreground">Scoring Status</p>
+        <div className="flex items-center gap-2">
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${
+              paused
+                ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-200"
+                : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200"
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                paused ? "bg-amber-500" : "bg-emerald-500 animate-pulse"
+              }`}
+            />
+            {paused ? "Paused" : "Open"}
           </span>
-          <span className="text-xs text-muted-foreground tabular-nums">
-            ({accountCount} jury {accountCount === 1 ? "account" : "accounts"})
-          </span>
-          {pendingCount > 0 && (
-            <Badge variant="secondary" className="text-[10px] uppercase">
-              {pendingCount} pending approval
-            </Badge>
-          )}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Link href={`/admin/event/${eventId}/judges`}>
-            <Button size="sm" variant="outline" className="cursor-pointer">
-              Manage Judges
-            </Button>
-          </Link>
-          <Link href={`/admin/event/${eventId}/qr`}>
-            <Button size="sm" variant="ghost" className="cursor-pointer">
-              Backup Invites &amp; QR
-            </Button>
-          </Link>
+          <Button
+            size="sm"
+            variant={paused ? "default" : "outline"}
+            disabled={busy}
+            onClick={handleTogglePause}
+            className="cursor-pointer"
+          >
+            {paused ? (
+              <>
+                <Play className="w-3.5 h-3.5 mr-1.5" />
+                Resume
+              </>
+            ) : (
+              <>
+                <Pause className="w-3.5 h-3.5 mr-1.5" />
+                Pause
+              </>
+            )}
+          </Button>
         </div>
       </div>
     </div>

@@ -13,7 +13,11 @@ import {
 } from "@/db/schema";
 import { getSessionUid } from "@/lib/actions/auth";
 import { logger } from "@/lib/logger";
-import { invalidateParticipantsCache } from "@/lib/queries";
+import {
+  invalidatePanelsCache,
+  invalidateParticipantsCache,
+  invalidateTracksCache,
+} from "@/lib/queries";
 import {
   checkRateLimit,
   getRequestMeta,
@@ -101,6 +105,7 @@ export async function createTrack(input: {
       { event: "track.created", eventId: owned.eventRow.id, trackId: id, actorId: owned.uid },
       "Track created",
     );
+    invalidateTracksCache(owned.eventRow.id);
 
     return {
       success: true,
@@ -145,6 +150,7 @@ export async function updateTrack(input: {
       .returning();
 
     if (!updated) return { error: "Track not found." };
+    invalidateTracksCache(owned.eventRow.id);
     return {
       success: true,
       track: {
@@ -176,6 +182,8 @@ export async function deleteTrack(eventId: string, trackId: string) {
     .returning({ id: tracks.id });
 
   if (!deleted) return { error: "Track not found." };
+  invalidateTracksCache(owned.eventRow.id);
+  invalidatePanelsCache(owned.eventRow.id);
   invalidateParticipantsCache(owned.eventRow.id);
 
   logger.info(
@@ -243,6 +251,7 @@ export async function createPanel(input: {
       },
       "Panel created",
     );
+    invalidatePanelsCache(owned.eventRow.id);
 
     return {
       success: true,
@@ -291,6 +300,7 @@ export async function updatePanel(input: {
       .returning();
 
     if (!updated) return { error: "Panel not found." };
+    invalidatePanelsCache(owned.eventRow.id);
     return {
       success: true,
       panel: {
@@ -324,6 +334,7 @@ export async function deletePanel(eventId: string, panelId: string) {
     .returning({ id: panels.id });
 
   if (!deleted) return { error: "Panel not found." };
+  invalidatePanelsCache(owned.eventRow.id);
   invalidateParticipantsCache(owned.eventRow.id);
 
   logger.info(
@@ -479,9 +490,11 @@ export async function autoDistributeTrackParticipants(
   }
 
   let assignedCount = 0;
+  const assignments: Record<string, string> = {};
   await db.transaction(async (tx) => {
     for (const [panelId, ids] of updatesByPanel.entries()) {
       assignedCount += ids.length;
+      for (const pid of ids) assignments[pid] = panelId;
       await tx
         .update(participants)
         .set({ panelId })
@@ -495,7 +508,7 @@ export async function autoDistributeTrackParticipants(
   });
 
   invalidateParticipantsCache(owned.eventRow.id);
-  return { success: true, assignedCount, skippedCapacity };
+  return { success: true, assignedCount, skippedCapacity, assignments };
 }
 
 /**

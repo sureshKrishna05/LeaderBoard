@@ -7,18 +7,16 @@ import {
   CheckSquare,
   Copy,
   ExternalLink,
-  Layers,
   Plus,
   Search,
   Shuffle,
   Square,
   Trash2,
-  Users,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -45,6 +43,7 @@ export function TracksManager({
   initialParticipants: PublicParticipant[];
 }) {
   const router = useRouter();
+  const [activeTab, setActiveTab] = useState<"panels" | "assign">("panels");
   const [tracks, setTracks] = useState<MappedTrack[]>(initialTracks);
   const [panels, setPanels] = useState<MappedPanel[]>(initialPanels);
   const [participants, setParticipants] = useState<PublicParticipant[]>(initialParticipants);
@@ -258,11 +257,15 @@ export function TracksManager({
       toast.error(res.error);
       return;
     }
-    const msg = `Distributed ${res.assignedCount} team(s)` +
+    const updates = res.assignments || {};
+    setParticipants((prev) =>
+      prev.map((p) => (updates[p.id] ? { ...p, panelId: updates[p.id] } : p)),
+    );
+    const msg =
+      `Distributed ${res.assignedCount} team(s)` +
       (res.skippedCapacity ? ` (${res.skippedCapacity} skipped due to capacity)` : "");
     toast.success(msg);
     router.refresh();
-    window.location.reload();
   }
 
   function toggleSelect(id: string) {
@@ -315,64 +318,66 @@ export function TracksManager({
 
   return (
     <div className="space-y-6">
-      {/* Top summary bar + overall leaderboard link */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-card border rounded-xl p-4">
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-          <div className="flex items-center gap-1.5">
-            <Layers className="w-4 h-4 text-primary" />
-            <span className="font-semibold tabular-nums">{tracks.length}</span>
-            <span className="text-muted-foreground">tracks</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="font-semibold tabular-nums">{panels.length}</span>
-            <span className="text-muted-foreground">panels</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <Users className="w-4 h-4 text-muted-foreground" />
-            <span className="font-semibold tabular-nums">{participants.length}</span>
-            <span className="text-muted-foreground">students/teams</span>
+      {/* Sticky summary + tab bar */}
+      <div className="sticky top-14 z-30 -mx-4 px-4 sm:-mx-6 sm:px-6 py-2.5 bg-background/90 backdrop-blur-md border-b flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex gap-1 p-1 bg-muted rounded-lg">
+          <button
+            type="button"
+            onClick={() => setActiveTab("panels")}
+            className={`px-3 py-1.5 min-h-[36px] text-xs font-medium rounded-md transition-colors cursor-pointer ${
+              activeTab === "panels"
+                ? "bg-background shadow-sm text-foreground"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            Panels ({tracks.length}T · {panels.length}P)
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("assign")}
+            className={`px-3 py-1.5 min-h-[36px] text-xs font-medium rounded-md transition-colors cursor-pointer flex items-center gap-1.5 ${
+              activeTab === "assign"
+                ? "bg-background shadow-sm text-foreground"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <span>Assign Teams ({participants.length})</span>
             {unassignedCount > 0 && (
               <Badge variant="secondary" className="text-[10px]">
-                {unassignedCount} unassigned
+                {unassignedCount}
               </Badge>
             )}
-          </div>
+          </button>
         </div>
+
         <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
             variant="outline"
+            className="min-h-[36px] cursor-pointer"
             onClick={() => copyUrl(`/event/${eventId}/leaderboard`, "Overall Leaderboard")}
           >
             <Copy className="w-3.5 h-3.5 mr-1.5" />
-            Copy Overall Link
+            Copy Overall
           </Button>
           <Link href={`/event/${eventId}/leaderboard`} target="_blank">
-            <Button size="sm" variant="outline">
-              Overall Leaderboard
+            <Button size="sm" variant="outline" className="min-h-[36px] cursor-pointer">
+              Leaderboard
               <ExternalLink className="w-3.5 h-3.5 ml-1.5" />
             </Button>
           </Link>
         </div>
       </div>
 
+      {activeTab === "panels" && (
+        <div className="space-y-5">
       {/* Create track */}
       <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Plus className="w-4 h-4" />
-            Create Track
-          </CardTitle>
-          <CardDescription>
-            Add as many tracks as needed (Track A, Track B, … Track N). Each track can contain any
-            number of panels.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
+        <CardContent className="pt-4">
           <form onSubmit={handleCreateTrack} className="flex flex-wrap gap-2 items-end">
             <div className="flex-1 min-w-[220px] space-y-1.5">
               <Label htmlFor="new-track-name" className="text-xs">
-                Track Name
+                New Track
               </Label>
               <Input
                 id="new-track-name"
@@ -383,7 +388,7 @@ export function TracksManager({
                 required
               />
             </div>
-            <Button type="submit" disabled={busy || !newTrackName.trim()}>
+            <Button type="submit" disabled={busy || !newTrackName.trim()} className="min-h-[40px] cursor-pointer">
               <Plus className="w-4 h-4 mr-1.5" />
               Add Track
             </Button>
@@ -546,8 +551,8 @@ export function TracksManager({
                             ) : (
                               <>
                                 <div className="flex items-start justify-between gap-2">
-                                  <div>
-                                    <p className="font-semibold text-sm">{panel.name}</p>
+                                  <div className="min-w-0">
+                                    <p className="font-semibold text-sm truncate">{panel.name}</p>
                                     <p
                                       className={`text-xs tabular-nums ${
                                         overCap
@@ -556,14 +561,14 @@ export function TracksManager({
                                       }`}
                                     >
                                       {panel.maxCapacity !== null
-                                        ? `${count} / ${panel.maxCapacity} teams`
-                                        : `${count} ${count === 1 ? "team" : "teams"} (no cap)`}
+                                        ? `${count}/${panel.maxCapacity} teams`
+                                        : `${count} teams`}
                                     </p>
                                   </div>
                                   <Button
                                     size="icon-sm"
                                     variant="ghost"
-                                    className="text-destructive"
+                                    className="text-destructive cursor-pointer"
                                     disabled={busy}
                                     onClick={() => handleDeletePanel(panel)}
                                     aria-label={`Delete ${panel.name}`}
@@ -571,6 +576,23 @@ export function TracksManager({
                                     <Trash2 className="w-3.5 h-3.5" />
                                   </Button>
                                 </div>
+
+                                {panel.maxCapacity !== null && (
+                                  <div className="h-1.5 rounded-full bg-muted overflow-hidden">
+                                    <div
+                                      className={`h-full rounded-full transition-all duration-300 ${
+                                        overCap
+                                          ? "bg-rose-500"
+                                          : count / panel.maxCapacity >= 0.85
+                                            ? "bg-amber-500"
+                                            : "bg-emerald-500"
+                                      }`}
+                                      style={{
+                                        width: `${Math.min(100, Math.round((count / panel.maxCapacity) * 100))}%`,
+                                      }}
+                                    />
+                                  </div>
+                                )}
 
                                 <div className="flex flex-wrap gap-1.5">
                                   <Button
@@ -659,15 +681,23 @@ export function TracksManager({
           })}
         </div>
       )}
+        </div>
+      )}
 
       {/* Bulk student/team assignment */}
-      {tracks.length > 0 && (
+      {activeTab === "assign" && (tracks.length === 0 ? (
         <Card>
-          <CardHeader>
-            <CardTitle>Assign Students / Teams to Tracks &amp; Panels</CardTitle>
-            <CardDescription>
-              Select one or many teams to move them into a track and panel in one click.
-            </CardDescription>
+          <CardContent className="py-10 text-center space-y-3">
+            <p className="text-sm text-muted-foreground">Create a track first to assign teams.</p>
+            <Button size="sm" onClick={() => setActiveTab("panels")}>
+              Go to Panels
+            </Button>
+          </CardContent>
+        </Card>
+      ) : (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">Assign Teams</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             {/* Filters */}
@@ -845,6 +875,62 @@ export function TracksManager({
             )}
           </CardContent>
         </Card>
+      ))}
+
+      {/* Sticky bottom bulk-action dock when teams are selected */}
+      {activeTab === "assign" && selectedIds.size > 0 && (
+        <div className="sticky bottom-4 z-30 bg-card/95 backdrop-blur-md border shadow-lg rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-semibold tabular-nums px-2">
+            {selectedIds.size} selected
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={targetTrackId}
+              onChange={(e) => {
+                setTargetTrackId(e.target.value);
+                setTargetPanelId("");
+              }}
+              className="h-9 rounded-md border bg-background px-2 text-xs"
+            >
+              <option value="">Track…</option>
+              {tracks.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+            <select
+              value={targetPanelId}
+              onChange={(e) => setTargetPanelId(e.target.value)}
+              disabled={!targetTrackId}
+              className="h-9 rounded-md border bg-background px-2 text-xs disabled:opacity-50"
+            >
+              <option value="">Panel (optional)</option>
+              {availableTargetPanels.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            <Button
+              size="sm"
+              disabled={busy || !targetTrackId}
+              onClick={() => handleBulkAssign(targetTrackId, targetPanelId || null)}
+              className="cursor-pointer"
+            >
+              Move
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => setSelectedIds(new Set())}
+              className="cursor-pointer"
+            >
+              Clear
+            </Button>
+          </div>
+        </div>
       )}
     </div>
   );

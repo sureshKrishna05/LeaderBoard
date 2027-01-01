@@ -1,6 +1,7 @@
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import * as schema from "./schema";
+import { logger, scrubErrorMessage } from "@/lib/logger";
 
 const globalForDb = globalThis as unknown as {
   __pgPool?: Pool;
@@ -14,12 +15,23 @@ export function getPool(): Pool {
       throw new Error("DATABASE_URL environment variable is not set");
     }
 
-    globalForDb.__pgPool = new Pool({
+    const pool = new Pool({
       connectionString,
       max: Number(process.env.PG_POOL_MAX || 10),
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 5_000,
+      statement_timeout: Number(process.env.PG_STATEMENT_TIMEOUT_MS || 15_000),
     });
+
+    // Prevent idle client disconnects (e.g., cloud DB failover) from crashing Node
+    pool.on("error", (err) => {
+      logger.warn(
+        { event: "db.pool_error", err: scrubErrorMessage(err) },
+        "PostgreSQL idle pool client error",
+      );
+    });
+
+    globalForDb.__pgPool = pool;
   }
   return globalForDb.__pgPool;
 }

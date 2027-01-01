@@ -6,12 +6,11 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useScores } from "@/hooks/use-scores";
 import { aggregateScores } from "@/lib/aggregate";
 import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
 import { CountUp } from "@/components/reactbits/count-up";
 import { SpotlightCard } from "@/components/reactbits/spotlight-card";
 import { SplitText } from "@/components/reactbits/split-text";
 import { AppHeader } from "@/components/app-header";
-import { Copy } from "lucide-react";
+import { Copy, Maximize2, Minimize2, Trophy } from "lucide-react";
 import { toast } from "sonner";
 import type { Stage } from "@/lib/schemas";
 import type { MappedPanel, MappedTrack } from "@/lib/queries";
@@ -60,7 +59,7 @@ export function LeaderboardView({
 }: Props) {
   const router = useRouter();
   const { scores, loading, error, hidden } = useScores(eventId);
-  const aggregated = aggregateScores(scores);
+  const aggregated = useMemo(() => aggregateScores(scores), [scores]);
   const [revealed] = useState(initialMode !== "hidden");
   const [fullscreen, setFullscreen] = useState(false);
   const [sortMode, setSortMode] = useState<SortMode>("score");
@@ -198,13 +197,20 @@ export function LeaderboardView({
           subtitle={eventName}
           backLabel="Event"
           backHref={`/admin/event/${eventId}`}
+          maxWidthClass="max-w-7xl"
           rightAction={
             <div className="flex gap-1.5">
               <button
                 onClick={toggleFullscreen}
-                className="text-xs text-muted-foreground font-medium cursor-pointer px-2 py-1 rounded-md hover:bg-muted transition-colors"
+                className="inline-flex items-center gap-1.5 text-xs text-muted-foreground font-medium cursor-pointer px-2.5 py-1.5 rounded-md hover:bg-muted transition-colors"
+                aria-label={fullscreen ? "Exit fullscreen" : "Enter fullscreen"}
               >
-                {fullscreen ? "Exit" : "Fullscreen"}
+                {fullscreen ? (
+                  <Minimize2 className="w-3.5 h-3.5" />
+                ) : (
+                  <Maximize2 className="w-3.5 h-3.5" />
+                )}
+                <span className="hidden sm:inline">{fullscreen ? "Exit" : "Fullscreen"}</span>
               </button>
             </div>
           }
@@ -214,20 +220,27 @@ export function LeaderboardView({
       <div className="flex-1 p-5 md:p-10">
         <div className="max-w-full xl:max-w-7xl mx-auto">
           {/* Header */}
-          <div className="text-center mb-5 space-y-2">
-            <h1 className="text-3xl font-bold mt-1 tracking-tight">
-              <span className="mr-2">🏆</span>
+          <div className="text-center mb-6 space-y-2.5">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-100/80 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200 text-[11px] font-semibold tracking-wider uppercase">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              {activePanel && activeTrack
+                ? "Panel Live"
+                : activeTrack
+                  ? "Track Live"
+                  : "Overall Live"}
+            </div>
+            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight inline-flex items-center justify-center gap-2.5 w-full">
+              <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary inline-flex items-center justify-center shrink-0">
+                <Trophy className="w-5 h-5" />
+              </span>
               <SplitText
                 text={headingText}
-                className="text-3xl font-bold tracking-tight"
+                className="text-3xl sm:text-4xl font-bold tracking-tight"
               />
             </h1>
-            <p className="text-xs text-muted-foreground">
-              {activePanel && activeTrack
-                ? "Panel Leaderboard (live)"
-                : activeTrack
-                  ? "Track Leaderboard (live)"
-                  : "Overall Leaderboard (live)"}
+            <p className="text-xs text-muted-foreground tabular-nums">
+              {sorted.length} {sorted.length === 1 ? "team" : "teams"}
+              {judgeNames.length > 0 ? ` · ${judgeNames.length} judges` : ""}
             </p>
           </div>
 
@@ -285,7 +298,7 @@ export function LeaderboardView({
                         : "bg-muted/50 text-muted-foreground border-transparent hover:text-foreground",
                     )}
                   >
-                    All Panels in Track
+                    All Panels
                   </button>
                   {panelsInActiveTrack.map((p) => (
                     <button

@@ -11,6 +11,15 @@ export interface OutboxBroadcastMessage {
 }
 
 const CHANNEL_PREFIX = "ev_updates:";
+const CACHE_INVALIDATION_CHANNEL = "ev_cache_invalidate";
+
+export type CacheScope = "event" | "participants" | "tracks" | "panels" | "snapshot";
+
+export interface CacheInvalidationMessage {
+  eventId: string;
+  scopes: CacheScope[];
+  origin?: string;
+}
 
 const globalForRedis = globalThis as unknown as {
   __redisClient?: Redis;
@@ -19,6 +28,7 @@ const globalForRedis = globalThis as unknown as {
   __redisSubConnecting?: Promise<Redis> | null;
   __eventEmitter?: EventEmitter;
   __subscribedChannels?: Map<string, number>;
+  __cacheInvalidationSubscribed?: boolean;
 };
 
 function createRedisConnection(role: "cmd" | "sub"): Redis {
@@ -83,7 +93,8 @@ export async function ensureRedisConnected(): Promise<Redis> {
 function getEmitter(): EventEmitter {
   if (!globalForRedis.__eventEmitter) {
     const emitter = new EventEmitter();
-    emitter.setMaxListeners(500);
+    const maxSse = Number(process.env.SSE_MAX_CONNECTIONS_PER_REPLICA || 300);
+    emitter.setMaxListeners(Math.max(500, maxSse + 100));
     globalForRedis.__eventEmitter = emitter;
   }
   return globalForRedis.__eventEmitter;
@@ -101,7 +112,7 @@ async function ensureSubscriberConnected(): Promise<Redis> {
     const sub = createRedisConnection("sub");
     sub.on("message", (channel, rawMessage) => {
       try {
-        const parsed = JSON.parse(rawMessage) as OutboxBroadcastMessage;
+        const parsed = JSON.parse(rawMessage) as unknown;
         getEmitter().emit(channel, parsed);
       } catch (err) {
         logger.warn(
@@ -200,6 +211,54 @@ export function getActiveSubscriptionCount(): number {
   let total = 0;
   for (const count of getChannelCounts().values()) total += count;
   return total;
+}
+
+export async function publishCacheInvalidation(
+  eventId: string,
+  scopes: CacheScope[],
+): Promise<void> {
+  if (!eventId || scopes.length === 0) return;
+  try {
+    const client = await ensureRedisConnected();
+    const msg: CacheInvalidationMessage = {
+      eventId,
+      scopes,
+      origin: process.env.APP_INSTANCE || process.env.HOSTNAME || "local",
+    };
+    await client.publish(CACHE_INVALIDATION_CHANNEL, JSON.stringify(msg));
+  } catch {
+    // Non-fatal: short TTL guarantees eventual consistency even if Redis blips
+  }
+}
+
+export async function subscribeToCacheInvalidations(
+  handler: (msg: CacheInvalidationMessage) => void,
+): Promise<void> {
+  if (globalForRedis.__cacheInvalidationSubscribed) return;
+  globalForRedis.__cacheInvalidationSubscribed = true;
+  try {
+    const sub = await ensureSubscriberConnected();
+    const emitter = getEmitter();
+    emitter.on(CACHE_INVALIDATION_CHANNEL, (raw: unknown) => {
+      if (
+        raw &&
+        typeof raw === "object" &&
+        "eventId" in raw &&
+        "scopes" in raw &&
+        typeof (raw as CacheInvalidationMessage).eventId === "string" &&
+        Array.isArray((raw as CacheInvalidationMessage).scopes)
+      ) {
+        handler(raw as CacheInvalidationMessage);
+      }
+    });
+    await sub.subscribe(CACHE_INVALIDATION_CHANNEL);
+  } catch (err) {
+    globalForRedis.__cacheInvalidationSubscribed = false;
+    logger.warn(
+      { event: "redis.cache_invalidation_sub_failed", err: scrubErrorMessage(err) },
+      "Failed to subscribe to cross-replica cache invalidation channel",
+    );
+  }
 }
 
 export async function pingRedis(timeoutMs = 2000): Promise<boolean> {

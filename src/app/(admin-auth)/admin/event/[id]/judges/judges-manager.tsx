@@ -912,21 +912,21 @@ export function JudgesManager({
         </div>
       </div>
 
-      {/* Tab bar + Primary actions */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Sticky control strip for rapid live ops */}
+      <div className="sticky top-14 z-30 -mx-4 px-4 sm:-mx-6 sm:px-6 py-2.5 bg-background/90 backdrop-blur-md border-b flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex gap-1 p-1 bg-muted rounded-lg">
           {(
             [
               { id: "board", label: "Live Board" },
-              { id: "list", label: `Judge List (${judges.length})` },
-              { id: "setup", label: "Setup / Backup" },
+              { id: "list", label: `Judges (${judges.length})` },
+              { id: "setup", label: "Backup" },
             ] as const
           ).map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setActiveTab(t.id)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+              className={`px-3 py-1.5 min-h-[36px] text-xs font-medium rounded-md transition-colors cursor-pointer ${
                 activeTab === t.id
                   ? "bg-background shadow-sm text-foreground"
                   : "text-muted-foreground hover:text-foreground"
@@ -939,18 +939,18 @@ export function JudgesManager({
 
         <div className="flex flex-wrap gap-2">
           <Link href={`/event/${eventId}/leaderboard`} target="_blank">
-            <Button size="sm" variant="outline">
-              Overall Leaderboard
+            <Button size="sm" variant="outline" className="min-h-[36px] cursor-pointer">
+              Leaderboard
               <ExternalLink className="w-3.5 h-3.5 ml-1.5" />
             </Button>
           </Link>
           <Link href={`/admin/event/${eventId}/tracks`}>
-            <Button size="sm" variant="outline">
+            <Button size="sm" variant="outline" className="min-h-[36px] cursor-pointer">
               <Layers className="w-3.5 h-3.5 mr-1.5" />
-              Tracks &amp; Panels
+              Tracks
             </Button>
           </Link>
-          <Button size="sm" onClick={() => openAddDrawer()}>
+          <Button size="sm" onClick={() => openAddDrawer()} className="min-h-[36px] cursor-pointer">
             <UserPlus className="w-3.5 h-3.5 mr-1.5" />
             Add Judge
           </Button>
@@ -1071,52 +1071,83 @@ export function JudgesManager({
                           0,
                         );
                         const pct = expected > 0 ? Math.min(100, Math.round((done / expected) * 100)) : 0;
+                        const needsJudge = pJudges.length === 0;
+                        const barColor =
+                          pct >= 80
+                            ? "bg-emerald-500"
+                            : pct >= 40
+                              ? "bg-primary"
+                              : "bg-amber-500";
                         const panelLbPath = `/event/${eventId}/leaderboard?track=${encodeURIComponent(track.id)}&panel=${encodeURIComponent(panel.id)}`;
 
                         return (
                           <div
                             key={panel.id}
-                            className="bg-card border rounded-xl p-4 space-y-3 flex flex-col"
+                            className={`bg-card border rounded-xl p-4 space-y-3 flex flex-col transition-colors ${
+                              needsJudge
+                                ? "border-rose-300 bg-rose-50/40 dark:border-rose-800 dark:bg-rose-950/20"
+                                : "hover:border-primary/30"
+                            }`}
                           >
                             <div className="flex items-start justify-between gap-2">
-                              <div>
-                                <p className="font-semibold text-sm">{panel.name}</p>
-                                <p className="text-xs text-muted-foreground tabular-nums">
-                                  {panel.maxCapacity !== null
-                                    ? `${teams} / ${panel.maxCapacity} teams`
-                                    : `${teams} ${teams === 1 ? "team" : "teams"}`}
-                                  {" · "}
-                                  {pJudges.length} {pJudges.length === 1 ? "judge" : "judges"}
-                                </p>
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className={`w-2 h-2 rounded-full shrink-0 ${
+                                    needsJudge
+                                      ? "bg-rose-500"
+                                      : pct >= 80
+                                        ? "bg-emerald-500"
+                                        : pct >= 40
+                                          ? "bg-primary"
+                                          : "bg-amber-500"
+                                  }`}
+                                />
+                                <div className="min-w-0">
+                                  <p className="font-semibold text-sm truncate">{panel.name}</p>
+                                  <p className="text-xs text-muted-foreground tabular-nums">
+                                    {panel.maxCapacity !== null
+                                      ? `${teams}/${panel.maxCapacity} teams`
+                                      : `${teams} teams`}
+                                    {" · "}
+                                    {pJudges.length} {pJudges.length === 1 ? "judge" : "judges"}
+                                  </p>
+                                </div>
                               </div>
-                              <div className="flex gap-1">
+                              <div className="flex gap-1 shrink-0">
                                 <Button
                                   size="icon-sm"
                                   variant="ghost"
-                                  title="Copy panel leaderboard link"
+                                  className="cursor-pointer"
+                                  aria-label={`Copy ${panel.name} leaderboard link`}
                                   onClick={() =>
-                                    copyUrl(panelLbPath, `${track.name} · ${panel.name} Leaderboard`)
+                                    copyUrl(panelLbPath, `${track.name} · ${panel.name}`)
                                   }
                                 >
                                   <Copy className="w-3.5 h-3.5" />
                                 </Button>
-                                <Link href={panelLbPath} target="_blank" title="Open panel leaderboard">
-                                  <Button size="icon-sm" variant="ghost">
+                                <Link
+                                  href={panelLbPath}
+                                  target="_blank"
+                                  aria-label={`Open ${panel.name} leaderboard`}
+                                >
+                                  <Button size="icon-sm" variant="ghost" className="cursor-pointer">
                                     <ExternalLink className="w-3.5 h-3.5" />
                                   </Button>
                                 </Link>
                               </div>
                             </div>
 
-                            {/* Completion progress bar */}
+                            {/* Visual progress bar */}
                             <div className="space-y-1">
-                              <div className="flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
-                                <span>Scoring progress</span>
-                                <span>{expected > 0 ? `${pct}% (${done}/${expected})` : "—"}</span>
+                              <div className="flex items-center justify-between text-[11px] font-medium tabular-nums">
+                                <span className="text-muted-foreground">
+                                  {expected > 0 ? `${done}/${expected}` : "No scores yet"}
+                                </span>
+                                <span>{expected > 0 ? `${pct}%` : "—"}</span>
                               </div>
-                              <div className="h-1.5 rounded-full bg-muted overflow-hidden">
+                              <div className="h-2 rounded-full bg-muted overflow-hidden">
                                 <div
-                                  className="h-full bg-primary transition-all"
+                                  className={`h-full rounded-full transition-all duration-300 ${barColor}`}
                                   style={{ width: `${pct}%` }}
                                 />
                               </div>
@@ -1125,14 +1156,16 @@ export function JudgesManager({
                             {/* Assigned judges list */}
                             <div className="space-y-1.5 flex-1">
                               {pJudges.length === 0 ? (
-                                <p className="text-xs text-amber-600 py-1">No judges assigned</p>
+                                <p className="text-xs font-medium text-rose-600 dark:text-rose-400 py-1">
+                                  Needs a judge
+                                </p>
                               ) : (
                                 pJudges.map((j) => {
                                   const jDone = progress.judgeScoredByPanel[panel.id]?.[j.id] || 0;
                                   return (
                                     <div
                                       key={j.id}
-                                      className="flex items-center justify-between gap-2 text-xs bg-muted/40 rounded-lg px-2.5 py-1.5"
+                                      className="flex items-center justify-between gap-2 text-xs bg-muted/50 rounded-lg px-2.5 py-2"
                                     >
                                       <span className="font-medium truncate">{j.displayName}</span>
                                       <div className="flex items-center gap-1.5 shrink-0">
@@ -1142,11 +1175,12 @@ export function JudgesManager({
                                         <Button
                                           size="icon-sm"
                                           variant="ghost"
-                                          className="h-6 w-6"
-                                          title="Move or swap judge"
+                                          className="h-7 w-7 cursor-pointer"
+                                          aria-label={`Move or swap ${j.displayName}`}
+                                          title="Move / Swap"
                                           onClick={() => openShuffle(j, "move")}
                                         >
-                                          <ArrowLeftRight className="w-3 h-3" />
+                                          <ArrowLeftRight className="w-3.5 h-3.5" />
                                         </Button>
                                       </div>
                                     </div>
@@ -1155,21 +1189,22 @@ export function JudgesManager({
                               )}
                             </div>
 
-                            <div className="flex gap-1.5 pt-1 border-t">
+                            <div className="flex gap-1.5 pt-2 border-t">
                               <Button
                                 size="sm"
                                 variant="outline"
-                                className="flex-1"
+                                className="flex-1 min-h-[36px] cursor-pointer"
                                 onClick={() => {
                                   setAssignPanelTarget(panel);
                                   setAssignJudgeId("");
                                 }}
                               >
-                                Assign Existing
+                                Assign
                               </Button>
                               <Button
                                 size="sm"
                                 variant="ghost"
+                                className="min-h-[36px] cursor-pointer"
                                 onClick={() => openAddDrawer([panel.id])}
                               >
                                 + New

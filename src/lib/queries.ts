@@ -14,6 +14,7 @@ import {
   type TrackRow,
 } from "@/db/schema";
 import { hashToken } from "@/lib/tokens";
+import { publishCacheInvalidation, type CacheScope } from "@/lib/redis";
 import type { Stage } from "@/lib/schemas";
 
 export interface PublicParticipant {
@@ -185,12 +186,28 @@ const snapshotCache = new Map<
   { expiresAt: number; promise: Promise<MappedScore[]> }
 >();
 
+export function applyLocalCacheInvalidation(eventId: string, scopes: CacheScope[]) {
+  for (const scope of scopes) {
+    if (scope === "event") eventCache.delete(eventId);
+    else if (scope === "participants") participantsCache.delete(eventId);
+    else if (scope === "tracks") tracksCache.delete(eventId);
+    else if (scope === "panels") panelsCache.delete(eventId);
+    else if (scope === "snapshot") {
+      for (const key of snapshotCache.keys()) {
+        if (key.startsWith(`${eventId}:`)) snapshotCache.delete(key);
+      }
+    }
+  }
+}
+
 export function invalidateEventCache(eventId: string) {
   eventCache.delete(eventId);
+  void publishCacheInvalidation(eventId, ["event"]);
 }
 
 export function invalidateParticipantsCache(eventId: string) {
   participantsCache.delete(eventId);
+  void publishCacheInvalidation(eventId, ["participants"]);
 }
 
 export async function getEventById(id: string): Promise<MappedEvent | null> {
@@ -369,6 +386,7 @@ export function invalidatePublicSnapshot(eventId: string) {
   for (const key of snapshotCache.keys()) {
     if (key.startsWith(`${eventId}:`)) snapshotCache.delete(key);
   }
+  void publishCacheInvalidation(eventId, ["snapshot"]);
 }
 
 export function mapTrack(row: TrackRow): MappedTrack {
@@ -393,22 +411,69 @@ export function mapPanel(row: PanelRow): MappedPanel {
   };
 }
 
+const tracksCache = new Map<
+  string,
+  { expiresAt: number; promise: Promise<MappedTrack[]> }
+>();
+const panelsCache = new Map<
+  string,
+  { expiresAt: number; promise: Promise<MappedPanel[]> }
+>();
+
+export function invalidateTracksCache(eventId: string) {
+  tracksCache.delete(eventId);
+  void publishCacheInvalidation(eventId, ["tracks"]);
+}
+
+export function invalidatePanelsCache(eventId: string) {
+  panelsCache.delete(eventId);
+  void publishCacheInvalidation(eventId, ["panels"]);
+}
+
 export async function listTracksByEvent(eventId: string): Promise<MappedTrack[]> {
-  const rows = await db
+  const now = Date.now();
+  const cached = tracksCache.get(eventId);
+  if (cached && cached.expiresAt > now) {
+    return cached.promise;
+  }
+  if (tracksCache.size > 200) tracksCache.clear();
+
+  const promise = db
     .select()
     .from(tracks)
     .where(eq(tracks.eventId, eventId))
-    .orderBy(asc(tracks.sortOrder), asc(tracks.createdAt));
-  return rows.map(mapTrack);
+    .orderBy(asc(tracks.sortOrder), asc(tracks.createdAt))
+    .then((rows) => rows.map(mapTrack))
+    .catch((err) => {
+      tracksCache.delete(eventId);
+      throw err;
+    });
+
+  tracksCache.set(eventId, { expiresAt: now + PARTICIPANTS_CACHE_TTL_MS, promise });
+  return promise;
 }
 
 export async function listPanelsByEvent(eventId: string): Promise<MappedPanel[]> {
-  const rows = await db
+  const now = Date.now();
+  const cached = panelsCache.get(eventId);
+  if (cached && cached.expiresAt > now) {
+    return cached.promise;
+  }
+  if (panelsCache.size > 200) panelsCache.clear();
+
+  const promise = db
     .select()
     .from(panels)
     .where(eq(panels.eventId, eventId))
-    .orderBy(asc(panels.sortOrder), asc(panels.createdAt));
-  return rows.map(mapPanel);
+    .orderBy(asc(panels.sortOrder), asc(panels.createdAt))
+    .then((rows) => rows.map(mapPanel))
+    .catch((err) => {
+      panelsCache.delete(eventId);
+      throw err;
+    });
+
+  panelsCache.set(eventId, { expiresAt: now + PARTICIPANTS_CACHE_TTL_MS, promise });
+  return promise;
 }
 
 export async function listJudgePanelAssignments(

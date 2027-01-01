@@ -36,10 +36,11 @@ export default async function QRPage({ params }: Props) {
   return (
     <div className="min-h-dvh bg-background flex flex-col">
       <AppHeader
-        title="Judge Invites & QR"
+        title="Invites & QR"
         subtitle={event.name}
         backLabel="Event"
         backHref={`/admin/event/${event.id}`}
+        maxWidthClass="max-w-7xl"
         rightAction={
           <Link href={`/admin/event/${event.id}/judges`}>
             <Button variant="ghost" size="sm" className="cursor-pointer">
@@ -48,11 +49,7 @@ export default async function QRPage({ params }: Props) {
           </Link>
         }
       />
-      <div className="flex-1 p-5 max-w-6xl mx-auto w-full space-y-4">
-        <p className="text-sm text-muted-foreground">
-          Single-use invites and the rotating shared enrollment QR link remain available here as
-          optional backups alongside multi-device jury accounts.
-        </p>
+      <main className="flex-1 px-4 py-5 sm:px-6 max-w-7xl mx-auto w-full space-y-4">
         <JudgesManager
           eventId={event.id}
           stages={event.stages}
@@ -62,7 +59,7 @@ export default async function QRPage({ params }: Props) {
           progress={progress}
           defaultBackupOpen
         />
-      </div>
+      </main>
     </div>
   );
 }

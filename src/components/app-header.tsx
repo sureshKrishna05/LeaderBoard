@@ -11,6 +11,7 @@ interface AppHeaderProps {
   onBack?: () => void;
   rightAction?: React.ReactNode;
   transparent?: boolean;
+  maxWidthClass?: string;
 }
 
 export function AppHeader({
@@ -21,6 +22,7 @@ export function AppHeader({
   onBack,
   rightAction,
   transparent = false,
+  maxWidthClass = "max-w-3xl",
 }: AppHeaderProps) {
   const showBack = backLabel || backHref || onBack;
 
@@ -80,7 +82,7 @@ export function AppHeader({
           : "bg-background/80 backdrop-blur-lg border-b",
       )}
     >
-      <div className="flex items-center justify-between h-12 px-4 max-w-3xl mx-auto">
+      <div className={cn("flex items-center justify-between h-14 px-4 mx-auto", maxWidthClass)}>
         <div className="flex items-center min-w-[72px]">{backButton}</div>
 
         <div className="flex-1 text-center min-w-0">

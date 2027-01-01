@@ -41,6 +41,7 @@ export default async function JudgesPage({ params }: Props) {
         subtitle={event.name}
         backLabel="Event"
         backHref={`/admin/event/${event.id}`}
+        maxWidthClass="max-w-7xl"
         rightAction={
           <Link href={`/admin/event/${event.id}/tracks`}>
             <Button variant="ghost" size="sm" className="cursor-pointer">
@@ -50,7 +51,7 @@ export default async function JudgesPage({ params }: Props) {
         }
       />
 
-      <div className="flex-1 p-5 max-w-6xl mx-auto w-full space-y-5">
+      <main className="flex-1 px-4 py-5 sm:px-6 max-w-7xl mx-auto w-full space-y-5">
         <JudgesManager
           eventId={event.id}
           stages={event.stages}
@@ -59,7 +60,7 @@ export default async function JudgesPage({ params }: Props) {
           initialJudges={judgesResult.judges || []}
           progress={progress}
         />
-      </div>
+      </main>
     </div>
   );
 }

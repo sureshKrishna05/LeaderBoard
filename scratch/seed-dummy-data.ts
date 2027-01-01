@@ -142,7 +142,7 @@ function makeScore(
   c3: number,
   feedback: string,
 ) {
-  const criteriaScores =
+  const criteriaScores: Record<string, number> =
     stageId === "stage_r1"
       ? { c_innov: c1, c_tech: c2, c_pres: c3 }
       : { c_impact: c1, c_exec: c2, c_pitch: c3 };

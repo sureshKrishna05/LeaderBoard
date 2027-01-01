@@ -1,3 +1,4 @@
+import { Lock } from "lucide-react";
 import {
   getEventById,
   listPanelsByEvent,
@@ -39,10 +40,12 @@ export default async function LeaderboardPage({ params, searchParams }: Props) {
     return (
       <div className="min-h-dvh flex items-center justify-center p-6 text-center bg-background">
         <div className="space-y-3 max-w-sm">
-          <div className="text-4xl">🔒</div>
-          <h1 className="text-xl font-semibold">Results Currently Hidden</h1>
+          <div className="w-12 h-12 rounded-2xl bg-muted mx-auto flex items-center justify-center">
+            <Lock className="w-6 h-6 text-muted-foreground" />
+          </div>
+          <h1 className="text-xl font-semibold">Results Hidden</h1>
           <p className="text-sm text-muted-foreground">
-            The organizer will reveal scores for <strong>{event.name}</strong> soon.
+            Scores for <strong>{event.name}</strong> will appear here when released.
           </p>
         </div>
       </div>

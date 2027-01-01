@@ -29,6 +29,7 @@ import {
   rateLimitErrorMessage,
 } from "@/lib/rate-limit";
 import { dispatchOutboxMessage } from "@/lib/outbox";
+import { invalidatePublicSnapshot } from "@/lib/queries";
 import { hashCanonicalRequest } from "@/lib/tokens";
 import { logger, scrubErrorMessage } from "@/lib/logger";
 import { recordScoreSubmission } from "@/lib/metrics";
@@ -523,6 +524,7 @@ async function executeJudgeScoreMutation(params: {
     });
 
     if (txResult.outboxMsg) {
+      invalidatePublicSnapshot(params.eventId);
       await dispatchOutboxMessage(txResult.outboxMsg);
     }
 
@@ -859,6 +861,7 @@ export async function adminCorrectScore(input: {
   });
 
   if (txResult.outboxMsg) {
+    invalidatePublicSnapshot(txResult.outboxMsg.eventId);
     await dispatchOutboxMessage(txResult.outboxMsg);
   }
 

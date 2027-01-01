@@ -7,8 +7,6 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { AppHeader } from "@/components/app-header";
-import { BlurFade } from "@/components/reactbits/blur-fade";
-import { Magnet } from "@/components/reactbits/magnet";
 import { submitScore, markNoShow } from "@/lib/actions/scores";
 import type { Stage } from "@/lib/schemas";
 
@@ -172,7 +170,8 @@ export function ScoringPage({
     setSuccess(true);
     setTimeout(() => {
       router.push(`/score/${encodeURIComponent(token)}`);
-    }, 1200);
+      router.refresh();
+    }, 900);
   }
 
   async function handleNoShow() {
@@ -204,7 +203,8 @@ export function ScoringPage({
     setSuccess(true);
     setTimeout(() => {
       router.push(`/score/${encodeURIComponent(token)}`);
-    }, 1000);
+      router.refresh();
+    }, 900);
   }
 
   if (enabledStages.length === 0) {
@@ -224,10 +224,11 @@ export function ScoringPage({
   return (
     <div className="min-h-dvh bg-background flex flex-col">
       <AppHeader
-        title="Score"
-        subtitle={`${participantName} · Judge: ${judgeDisplayName}`}
-        backLabel="Back"
+        title="Score Team"
+        subtitle={`${participantName} · ${judgeDisplayName}`}
+        backLabel="Teams"
         backHref={`/score/${encodeURIComponent(token)}`}
+        maxWidthClass="max-w-5xl"
       />
 
       <AnimatePresence mode="wait">
@@ -251,18 +252,61 @@ export function ScoringPage({
             exit={{ opacity: 0 }}
             className="flex-1 overflow-y-auto"
           >
-            <div className="p-5 max-w-lg mx-auto w-full space-y-6">
-              {scoringPaused && (
-                <div className="bg-amber-50 border border-amber-200 text-amber-900 text-sm p-3 rounded-lg">
-                  Scoring is currently paused. Your draft stays safe on screen—retry once resumed.
-                </div>
-              )}
+            <div className="px-4 py-5 sm:px-6 max-w-5xl mx-auto w-full grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-6 items-start">
+              {/* Left column (sticky on laptop): Project info + Stage selector + Live Total */}
+              <div className="space-y-4 lg:sticky lg:top-20">
+                {scoringPaused && (
+                  <div className="bg-amber-50 border border-amber-200 text-amber-900 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-200 text-sm p-3 rounded-xl">
+                    Scoring paused — draft preserved.
+                  </div>
+                )}
 
-              <BlurFade delay={0.05}>
-                <div className="space-y-2">
-                  <Label>Scoring Stage</Label>
+                <div className="bg-card border rounded-xl p-4 space-y-3">
+                  <div>
+                    {registrationNumber && (
+                      <div className="text-xs font-mono font-bold text-primary mb-1">
+                        {registrationNumber}
+                      </div>
+                    )}
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h2 className="text-lg font-semibold leading-snug">{participantName}</h2>
+                      {type === "team" && (
+                        <span className="text-[10px] font-medium bg-primary/10 text-primary px-1.5 py-0.5 rounded">
+                          Team
+                        </span>
+                      )}
+                    </div>
+                    {projectTitle && (
+                      <p className="text-sm text-muted-foreground mt-1">
+                        {projectTitle}
+                      </p>
+                    )}
+                  </div>
+                  {description && (
+                    <div className="text-xs text-foreground/80 border-t pt-2.5">
+                      <strong className="text-muted-foreground block mb-0.5">
+                        Description
+                      </strong>
+                      {description}
+                    </div>
+                  )}
+                  {summary && (
+                    <div className="text-xs text-foreground/80 border-t pt-2.5">
+                      <strong className="text-muted-foreground block mb-0.5">
+                        Summary
+                      </strong>
+                      {summary}
+                    </div>
+                  )}
+                </div>
+
+                <div className="bg-card border rounded-xl p-4 space-y-2">
+                  <Label htmlFor="stage-select" className="text-xs text-muted-foreground">
+                    Scoring Stage
+                  </Label>
                   <select
-                    className="w-full p-3 rounded-xl border bg-background text-foreground"
+                    id="stage-select"
+                    className="w-full h-11 px-3 rounded-lg border bg-background text-sm text-foreground"
                     value={selectedStageId}
                     onChange={(e) => handleStageChange(e.target.value)}
                   >
@@ -274,63 +318,35 @@ export function ScoringPage({
                   </select>
                   {currentRevision !== undefined && (
                     <p className="text-[11px] text-muted-foreground">
-                      Editing saved score (revision {currentRevision})
+                      Saved score · rev {currentRevision}
                     </p>
                   )}
                 </div>
-              </BlurFade>
 
-              <BlurFade delay={0.1}>
-                <div className="bg-muted/30 rounded-xl p-4 space-y-3">
+                <div className="hidden lg:block bg-card border rounded-xl p-4 text-center space-y-1">
+                  <p className="text-xs text-muted-foreground font-medium">Live Total</p>
                   <div>
-                    {registrationNumber && (
-                      <div className="text-sm font-bold text-primary mb-1">
-                        {registrationNumber}
-                      </div>
-                    )}
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h2 className="text-lg font-semibold">{participantName}</h2>
-                      {type === "team" && (
-                        <span className="text-[10px] font-medium bg-primary/10 text-primary px-1.5 py-0.5 rounded">
-                          Team
-                        </span>
-                      )}
-                    </div>
-                    {projectTitle && (
-                      <p className="text-sm text-muted-foreground mt-0.5 font-medium">
-                        {projectTitle}
-                      </p>
-                    )}
+                    <span className="text-4xl font-bold tabular-nums text-primary">
+                      {total}
+                    </span>
+                    <span className="text-lg text-muted-foreground tabular-nums">
+                      /{maxStageTotal}
+                    </span>
                   </div>
-                  {description && (
-                    <div className="text-xs text-foreground/80 mt-2">
-                      <strong className="text-muted-foreground block mb-0.5">
-                        Description:
-                      </strong>
-                      {description}
-                    </div>
-                  )}
-                  {summary && (
-                    <div className="text-xs text-foreground/80">
-                      <strong className="text-muted-foreground block mb-0.5">
-                        Summary:
-                      </strong>
-                      {summary}
-                    </div>
-                  )}
                 </div>
-              </BlurFade>
+              </div>
 
-              {activeStage?.criteria.map((cat, i) => (
-                <BlurFade key={cat.id} delay={0.15 + i * 0.04}>
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <Label className="text-sm">{cat.name}</Label>
-                      <span className="text-xs text-muted-foreground">
+              {/* Right column: Criteria sliders + Feedback + Submit */}
+              <div className="space-y-4">
+                {activeStage?.criteria.map((cat) => (
+                  <div key={cat.id} className="bg-card border rounded-xl p-4 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <Label className="text-sm font-medium">{cat.name}</Label>
+                      <span className="text-xs text-muted-foreground tabular-nums">
                         Max {cat.maxPoints}
                       </span>
                     </div>
-                    <div className="flex items-center gap-4 bg-muted/20 p-3 rounded-xl border">
+                    <div className="flex items-center gap-4">
                       <input
                         type="range"
                         min="0"
@@ -339,7 +355,7 @@ export function ScoringPage({
                         onChange={(e) =>
                           handleScoreChange(cat.id, e.target.value, cat.maxPoints)
                         }
-                        className="flex-1 accent-primary"
+                        className="flex-1 h-2 accent-primary cursor-pointer"
                       />
                       <input
                         type="number"
@@ -349,19 +365,19 @@ export function ScoringPage({
                         onChange={(e) =>
                           handleScoreChange(cat.id, e.target.value, cat.maxPoints)
                         }
-                        className="w-16 p-2 rounded border text-center font-medium"
+                        className="w-16 h-11 rounded-lg border bg-background text-center font-semibold tabular-nums text-base"
                       />
                     </div>
                   </div>
-                </BlurFade>
-              ))}
+                ))}
 
-              <BlurFade delay={0.3}>
-                <div className="space-y-2">
-                  <Label htmlFor="feedback">Feedback (optional)</Label>
+                <div className="bg-card border rounded-xl p-4 space-y-2">
+                  <Label htmlFor="feedback" className="text-sm font-medium">
+                    Feedback <span className="text-xs font-normal text-muted-foreground">(optional)</span>
+                  </Label>
                   <Textarea
                     id="feedback"
-                    placeholder="What stood out? Any suggestions for improvement?"
+                    placeholder="Key strengths or suggestions…"
                     value={feedback}
                     onChange={(e) => {
                       setFeedback(e.target.value);
@@ -372,59 +388,57 @@ export function ScoringPage({
                     className="resize-none"
                   />
                 </div>
-              </BlurFade>
 
-              {statusMessage && (
-                <p className="text-xs text-muted-foreground text-center">
-                  {statusMessage}
-                </p>
-              )}
+                {statusMessage && (
+                  <p className="text-xs text-muted-foreground text-center">
+                    {statusMessage}
+                  </p>
+                )}
 
-              {error && (
-                <div className="bg-destructive/10 text-destructive text-sm p-3 rounded-lg space-y-2">
-                  <p>{error}</p>
-                  {conflictRevision !== null && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        opIdRef.current = makeOperationId();
-                        void handleSubmit(conflictRevision);
-                      }}
-                    >
-                      Overwrite Revision {conflictRevision} with My Draft
-                    </Button>
-                  )}
+                {error && (
+                  <div className="bg-destructive/10 text-destructive text-sm p-3 rounded-xl space-y-2">
+                    <p>{error}</p>
+                    {conflictRevision !== null && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          opIdRef.current = makeOperationId();
+                          void handleSubmit(conflictRevision);
+                        }}
+                      >
+                        Overwrite Revision {conflictRevision}
+                      </Button>
+                    )}
+                  </div>
+                )}
+
+                <div className="lg:hidden text-center py-1">
+                  <span className="text-3xl font-bold tabular-nums text-primary">
+                    {total}
+                  </span>
+                  <span className="text-base text-muted-foreground tabular-nums">
+                    /{maxStageTotal}
+                  </span>
                 </div>
-              )}
 
-              <div className="text-center py-2">
-                <span className="text-3xl font-bold tabular-nums text-primary">
-                  {total}
-                </span>
-                <span className="text-base text-muted-foreground">
-                  /{maxStageTotal}
-                </span>
-              </div>
-
-              <div className="space-y-3 pb-8">
-                <Magnet strength={0.08}>
+                <div className="flex flex-col sm:flex-row gap-2.5 pb-8">
                   <Button
                     onClick={() => void handleSubmit()}
                     disabled={submitting || scoringPaused}
-                    className="w-full h-12 text-base cursor-pointer"
+                    className="flex-1 h-12 text-base cursor-pointer"
                   >
-                    {submitting ? "Submitting..." : "Submit Score"}
+                    {submitting ? "Saving..." : "Submit Score"}
                   </Button>
-                </Magnet>
-                <button
-                  type="button"
-                  onClick={() => void handleNoShow()}
-                  disabled={submitting || scoringPaused}
-                  className="w-full h-10 text-sm font-medium text-orange-600 bg-orange-50 hover:bg-orange-100 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  Student Not Present (No Show)
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleNoShow()}
+                    disabled={submitting || scoringPaused}
+                    className="sm:w-44 h-12 px-4 text-sm font-medium text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-800 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    Mark No Show
+                  </button>
+                </div>
               </div>
             </div>
           </motion.div>

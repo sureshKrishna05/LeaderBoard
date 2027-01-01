@@ -53,6 +53,31 @@ export async function register() {
           "Internal Prometheus metrics server started",
         );
       }
+
+      // Cross-replica cache invalidation + periodic transactional outbox retry loop
+      const g = globalThis as unknown as { __outboxRetryStarted?: boolean };
+      if (!g.__outboxRetryStarted) {
+        g.__outboxRetryStarted = true;
+        const { subscribeToCacheInvalidations } = await import("@/lib/redis");
+        const { applyLocalCacheInvalidation } = await import("@/lib/queries");
+        const { flushPendingOutbox } = await import("@/lib/outbox");
+
+        const thisInstance = process.env.APP_INSTANCE || process.env.HOSTNAME || "local";
+        void subscribeToCacheInvalidations((msg) => {
+          if (msg.origin === thisInstance) return;
+          applyLocalCacheInvalidation(msg.eventId, msg.scopes);
+        });
+
+        let flushing = false;
+        const timer = setInterval(() => {
+          if (flushing) return;
+          flushing = true;
+          void flushPendingOutbox().finally(() => {
+            flushing = false;
+          });
+        }, 15_000);
+        timer.unref();
+      }
     }
 
     logger.info(

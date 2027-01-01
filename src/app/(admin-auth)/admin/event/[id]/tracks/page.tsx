@@ -39,6 +39,7 @@ export default async function TracksPage({ params }: Props) {
         subtitle={event.name}
         backLabel="Event"
         backHref={`/admin/event/${event.id}`}
+        maxWidthClass="max-w-7xl"
         rightAction={
           <Link href={`/admin/event/${event.id}/judges`}>
             <Button variant="ghost" size="sm" className="cursor-pointer">
@@ -48,22 +49,14 @@ export default async function TracksPage({ params }: Props) {
         }
       />
 
-      <div className="flex-1 p-5 max-w-5xl mx-auto w-full space-y-5">
-        <div className="space-y-1">
-          <h2 className="text-xl font-semibold tracking-tight">Tracks &amp; Panels</h2>
-          <p className="text-sm text-muted-foreground">
-            Create Track A to N, customize panels inside each track, assign or auto-distribute
-            students, and copy direct links for each panel, track, or overall leaderboard.
-          </p>
-        </div>
-
+      <main className="flex-1 px-4 py-5 sm:px-6 max-w-7xl mx-auto w-full">
         <TracksManager
           eventId={event.id}
           initialTracks={tracks}
           initialPanels={panels}
           initialParticipants={participants}
         />
-      </div>
+      </main>
     </div>
   );
 }

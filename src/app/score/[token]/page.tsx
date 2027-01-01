@@ -1,4 +1,3 @@
-import Link from "next/link";
 import {
   getEventById,
   getEventBySharedQrToken,
@@ -11,9 +10,11 @@ import {
   getPendingJudgeForEvent,
   getVerifiedJudgeSession,
 } from "@/lib/judge-auth";
+import { AlertCircle, Clock, PauseCircle, ShieldX } from "lucide-react";
 import { SharedQrEnrollClient } from "./enroll-client";
 import { JuryLoginClient } from "./jury-login-client";
 import { JudgeSignOutButton } from "./judge-sign-out-button";
+import { JudgeTeamList } from "./judge-team-list";
 import { entityIdSchema } from "@/lib/schemas";
 import { headers } from "next/headers";
 import { checkRateLimit, getClientIp, getSafeRequestId } from "@/lib/rate-limit";
@@ -84,104 +85,89 @@ export default async function ScorePage({ params }: Props) {
       myScores.filter((s) => s.noShow).map((s) => s.participantId),
     );
     const panelNameMap = new Map(assignedPanels.map((p) => [p.panelId, `${p.trackName} · ${p.panelName}`]));
+    const progressPct =
+      participants.length > 0
+        ? Math.round((scoredInViewCount / participants.length) * 100)
+        : 0;
 
     return (
-      <div className="min-h-dvh bg-background p-5 max-w-2xl mx-auto space-y-6">
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b pb-4">
-          <div className="space-y-1">
-            <h1 className="text-xl font-bold">{event.name}</h1>
-            <p className="text-xs text-muted-foreground">
-              Signed in as <strong>{verified.displayName}</strong>
-              {event.scoringPaused ? " · Scoring Paused" : ""}
-            </p>
-            {assignedPanels.length > 0 && (
-              <div className="flex flex-wrap gap-1 pt-0.5">
+      <div className="min-h-dvh bg-background flex flex-col">
+        <header className="sticky top-0 z-30 bg-background/90 backdrop-blur-md border-b">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <h1 className="text-lg sm:text-xl font-bold truncate">{event.name}</h1>
+                <span className="text-xs text-muted-foreground hidden sm:inline">·</span>
+                <span className="text-xs sm:text-sm text-muted-foreground truncate">
+                  {verified.displayName}
+                </span>
+              </div>
+              <JudgeSignOutButton eventId={event.id} />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap gap-1.5">
                 {assignedPanels.map((ap) => (
                   <span
                     key={ap.panelId}
-                    className="text-[11px] font-medium bg-primary/10 text-primary px-2 py-0.5 rounded-full"
+                    className="text-xs font-medium bg-primary/10 text-primary px-2.5 py-1 rounded-full"
                   >
                     {ap.trackName} · {ap.panelName}
                   </span>
                 ))}
               </div>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
-            {!awaitingPanelAssignment && (
-              <span className="text-xs bg-muted px-2.5 py-1 rounded-full tabular-nums">
-                {scoredInViewCount}/{participants.length} scored
-              </span>
-            )}
-            <JudgeSignOutButton eventId={event.id} />
+
+              {!awaitingPanelAssignment && participants.length > 0 && (
+                <div className="flex items-center gap-3 w-full sm:w-auto sm:min-w-[220px]">
+                  <div className="flex-1 h-2 rounded-full bg-muted overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${
+                        progressPct === 100 ? "bg-emerald-500" : "bg-primary"
+                      }`}
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+                  <span className="text-xs font-semibold tabular-nums whitespace-nowrap">
+                    {scoredInViewCount}/{participants.length} ({progressPct}%)
+                  </span>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
-        {event.scoringPaused && (
-          <div className="bg-amber-50 border border-amber-200 text-amber-900 text-sm p-3 rounded-lg">
-            Scoring is currently paused by the organizer. You may review participants, and submissions will resume shortly.
-          </div>
-        )}
-
-        {awaitingPanelAssignment ? (
-          <div className="border rounded-2xl p-6 text-center bg-card space-y-2">
-            <h2 className="font-semibold">Waiting for Panel Assignment</h2>
-            <p className="text-sm text-muted-foreground">
-              The organizer has not assigned you to a track/panel yet. Please refresh this page
-              once assigned.
-            </p>
-          </div>
-        ) : (
-        <div className="space-y-3">
-          {participants.map((p) => {
-            const isScored = scoredParticipantIds.has(p.id);
-            const isNoShow = noShowIds.has(p.id);
-            const panelBadge = p.panelId ? panelNameMap.get(p.panelId) : undefined;
-            return (
-              <Link
-                key={p.id}
-                href={`/score/${encodeURIComponent(event.id)}/rate/${encodeURIComponent(p.id)}`}
-                className="block border rounded-xl p-4 bg-card hover:border-primary/50 transition-colors"
-              >
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="font-semibold">
-                      {p.registrationNumber ? `${p.registrationNumber} · ` : ""}
-                      {p.name}
-                    </div>
-                    {p.projectTitle && (
-                      <div className="text-xs text-muted-foreground mt-0.5">
-                        {p.projectTitle}
-                      </div>
-                    )}
-                    {panelBadge && assignedPanels.length > 1 && (
-                      <div className="text-[11px] text-primary/80 mt-1">{panelBadge}</div>
-                    )}
-                  </div>
-                  <span
-                    className={`text-xs font-medium px-2 py-0.5 rounded-full shrink-0 ${
-                      isNoShow
-                        ? "bg-orange-100 text-orange-700"
-                        : isScored
-                          ? "bg-emerald-100 text-emerald-700"
-                          : "bg-muted text-muted-foreground"
-                    }`}
-                  >
-                    {isNoShow ? "No Show" : isScored ? "Scored" : "Rate →"}
-                  </span>
-                </div>
-              </Link>
-            );
-          })}
-          {participants.length === 0 && (
-            <p className="text-sm text-muted-foreground text-center py-10">
-              {assignedPanels.length > 0
-                ? "No participants are assigned to your panel yet."
-                : "No participants have been added yet."}
-            </p>
+        <main className="flex-1 max-w-6xl mx-auto w-full px-4 sm:px-6 py-5 space-y-4">
+          {event.scoringPaused && (
+            <div className="flex items-center gap-2 bg-amber-50 border border-amber-200 text-amber-900 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-200 text-sm px-3.5 py-2.5 rounded-xl">
+              <PauseCircle className="w-4 h-4 shrink-0" />
+              <span>Scoring is paused by the organizer.</span>
+            </div>
           )}
-        </div>
-        )}
+
+          {awaitingPanelAssignment ? (
+            <div className="border rounded-2xl p-8 text-center bg-card space-y-2 max-w-md mx-auto my-8">
+              <Clock className="w-8 h-8 mx-auto text-muted-foreground" />
+              <h2 className="font-semibold">Awaiting Panel Assignment</h2>
+              <p className="text-sm text-muted-foreground">
+                Refresh once the organizer assigns your panel.
+              </p>
+            </div>
+          ) : (
+            <JudgeTeamList
+              eventId={event.id}
+              showPanelLabel={assignedPanels.length > 1}
+              items={participants.map((p) => ({
+                id: p.id,
+                name: p.name,
+                projectTitle: p.projectTitle || "",
+                registrationNumber: p.registrationNumber || "",
+                panelLabel: p.panelId ? panelNameMap.get(p.panelId) : undefined,
+                isScored: scoredParticipantIds.has(p.id),
+                isNoShow: noShowIds.has(p.id),
+              }))}
+            />
+          )}
+        </main>
       </div>
     );
   }
@@ -192,15 +178,20 @@ export default async function ScorePage({ params }: Props) {
     return (
       <div className="min-h-dvh flex items-center justify-center p-6 text-center bg-background">
         <div className="max-w-sm border rounded-2xl p-6 space-y-3 bg-card">
+          {pending.status === "pending" ? (
+            <Clock className="w-8 h-8 mx-auto text-amber-500" />
+          ) : (
+            <ShieldX className="w-8 h-8 mx-auto text-destructive" />
+          )}
           <h1 className="text-xl font-bold">
             {pending.status === "pending"
-              ? "Waiting for Organizer Approval"
+              ? "Waiting for Approval"
               : "Access Revoked"}
           </h1>
           <p className="text-sm text-muted-foreground">
             {pending.status === "pending"
-              ? `Your request as "${pending.displayName}" has been received. Refresh once the organizer approves your access.`
-              : "Your judge access for this event has been revoked. Contact the organizer for a new invitation."}
+              ? `Request for "${pending.displayName}" received. Refresh once approved.`
+              : "Contact the organizer for a new invitation."}
           </p>
         </div>
       </div>
@@ -225,10 +216,10 @@ export default async function ScorePage({ params }: Props) {
   return (
     <div className="min-h-dvh flex items-center justify-center p-6 text-center">
       <div className="space-y-3 max-w-sm">
-        <div className="text-4xl">🔍</div>
-        <h1 className="text-xl font-semibold">Access Link Invalid or Expired</h1>
+        <AlertCircle className="w-10 h-10 mx-auto text-muted-foreground" />
+        <h1 className="text-xl font-semibold">Link Invalid or Expired</h1>
         <p className="text-sm text-muted-foreground">
-          Please ask the event organizer for a valid judge invitation link.
+          Ask the organizer for a valid judge link.
         </p>
       </div>
     </div>
