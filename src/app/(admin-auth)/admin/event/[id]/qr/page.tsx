@@ -31,8 +31,9 @@ export default async function QRPage({ params }: Props) {
       />
       <div className="flex-1 p-5 max-w-3xl mx-auto w-full space-y-4">
         <p className="text-sm text-muted-foreground">
-          For security, invitation and shared QR tokens are stored as SHA-256 digests only.
-          Generate a single-use invite per judge, or rotate the shared enrollment QR link (shown once).
+          Create multi-device jury accounts (username &amp; password hashed with scrypt; scores stay
+          linked to each judge&apos;s unique DB ID across devices), or optionally use single-use
+          invites / a shared enrollment QR link.
         </p>
         <EventControls
           eventId={event.id}

@@ -15,6 +15,13 @@
       "when": 1798480197338,
       "tag": "0001_last_captain_flint",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798786783749,
+      "tag": "0002_plain_squadron_sinister",
+      "breakpoints": true
     }
   ]
 }

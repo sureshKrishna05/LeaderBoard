@@ -39,6 +39,33 @@ export async function clearJudgeSessionCookie(eventId: string) {
   store.delete(judgeCookieName(eventId));
 }
 
+export async function revokeCurrentJudgeSession(eventId: string) {
+  const store = await cookies();
+  const rawToken =
+    store.get(judgeCookieName(eventId))?.value ??
+    store.get(`js_${eventId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48)}`)?.value;
+  if (rawToken) {
+    const tokenHash = hashToken(rawToken);
+    try {
+      await db
+        .update(judgeSessions)
+        .set({ revokedAt: new Date() })
+        .where(
+          and(
+            eq(judgeSessions.tokenHash, tokenHash),
+            eq(judgeSessions.eventId, eventId),
+          ),
+        );
+    } catch (err) {
+      logger.warn(
+        { event: "judge_auth.revoke_error", eventId, err: scrubErrorMessage(err) },
+        "Failed to revoke judge session row on sign-out",
+      );
+    }
+  }
+  store.delete(judgeCookieName(eventId));
+}
+
 /**
  * Resolve & verify the caller's opaque judge session bound strictly to `eventId`.
  * Checks server-side expiry, revocation on session AND judge record, and approved status.

@@ -118,19 +118,24 @@ export const judges = pgTable(
       .notNull()
       .references(() => events.id, { onDelete: "cascade" }),
     displayName: text("display_name").notNull(),
+    username: text("username"),
+    passwordHash: text("password_hash"),
     status: text("status").notNull().default("pending"), // pending | approved | revoked
     assignedStageIds: jsonb("assigned_stage_ids")
       .$type<string[]>()
       .notNull()
       .default([]),
-    source: text("source").notNull().default("invite"), // invite | shared_qr | migration
+    source: text("source").notNull().default("invite"), // invite | shared_qr | account | migration
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
     approvedAt: timestamp("approved_at", { withTimezone: true }),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
   },
-  (t) => [index("judges_event_status_idx").on(t.eventId, t.status)],
+  (t) => [
+    index("judges_event_status_idx").on(t.eventId, t.status),
+    uniqueIndex("judges_event_username_idx").on(t.eventId, t.username),
+  ],
 );
 
 export const judgeInvites = pgTable(

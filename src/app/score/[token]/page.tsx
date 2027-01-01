@@ -10,6 +10,9 @@ import {
   getVerifiedJudgeSession,
 } from "@/lib/judge-auth";
 import { SharedQrEnrollClient } from "./enroll-client";
+import { JuryLoginClient } from "./jury-login-client";
+import { JudgeSignOutButton } from "./judge-sign-out-button";
+import { entityIdSchema } from "@/lib/schemas";
 import { headers } from "next/headers";
 import { checkRateLimit, getClientIp, getSafeRequestId } from "@/lib/rate-limit";
 
@@ -76,9 +79,12 @@ export default async function ScorePage({ params }: Props) {
               {event.scoringPaused ? " · Scoring Paused" : ""}
             </p>
           </div>
-          <span className="text-xs bg-muted px-2.5 py-1 rounded-full">
-            {scoredParticipantIds.size}/{participants.length} scored
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-xs bg-muted px-2.5 py-1 rounded-full">
+              {scoredParticipantIds.size}/{participants.length} scored
+            </span>
+            <JudgeSignOutButton eventId={event.id} />
+          </div>
         </header>
 
         {event.scoringPaused && (
@@ -159,6 +165,15 @@ export default async function ScorePage({ params }: Props) {
   const eventByQr = await getEventBySharedQrToken(token);
   if (eventByQr) {
     return <SharedQrEnrollClient eventName={eventByQr.name} qrToken={token} />;
+  }
+
+  // Case 4: Event ID -> multi-device jury credential sign-in
+  const idCheck = entityIdSchema.safeParse(token);
+  if (idCheck.success) {
+    const eventById = await getEventById(idCheck.data);
+    if (eventById) {
+      return <JuryLoginClient eventId={eventById.id} eventName={eventById.name} />;
+    }
   }
 
   return (
