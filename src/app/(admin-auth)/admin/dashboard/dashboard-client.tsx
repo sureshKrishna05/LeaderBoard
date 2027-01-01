@@ -145,7 +145,7 @@ export function DashboardClient({
                                 ? "default"
                                 : "secondary"
                             }
-                            className="shrink-0 text-[10px]"
+                            className="shrink-0 text-xs"
                           >
                             {event.status}
                           </Badge>

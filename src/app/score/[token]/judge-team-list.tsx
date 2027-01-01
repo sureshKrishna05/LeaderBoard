@@ -114,26 +114,26 @@ export function JudgeTeamList({
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     {p.registrationNumber && (
-                      <span className="text-[11px] font-mono font-semibold text-muted-foreground block leading-tight">
+                      <span className="inline-block text-xs font-mono font-semibold bg-muted text-muted-foreground px-1.5 py-0.5 rounded mb-1">
                         {p.registrationNumber}
                       </span>
                     )}
-                    <h2 className="font-semibold text-base truncate leading-snug">{p.name}</h2>
+                    <h2 className="font-semibold text-base text-primary truncate leading-snug">{p.name}</h2>
                   </div>
 
                   <div className="shrink-0">
                     {p.isNoShow ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+                      <span className="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200">
                         <UserX className="w-3 h-3" />
                         No Show
                       </span>
                     ) : p.isScored ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
+                      <span className="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
                         <CheckCircle2 className="w-3 h-3" />
                         Scored
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-primary text-primary-foreground group-hover:opacity-90">
+                      <span className="inline-flex items-center gap-0.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-primary text-primary-foreground group-hover:opacity-90">
                         Rate
                         <ChevronRight className="w-3 h-3" />
                       </span>
@@ -147,7 +147,7 @@ export function JudgeTeamList({
               </div>
 
               {showPanelLabel && p.panelLabel && (
-                <p className="text-[11px] font-medium text-primary/80 border-t pt-2 truncate">
+                <p className="text-xs font-medium text-primary/80 border-t pt-2 truncate">
                   {p.panelLabel}
                 </p>
               )}

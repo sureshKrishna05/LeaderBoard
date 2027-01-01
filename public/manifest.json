@@ -1,11 +1,11 @@
 {
-  "name": "STEMScore",
-  "short_name": "STEMScore",
-  "description": "QR code-based scoring for STEM competitions",
+  "name": "DIT Leaderboard",
+  "short_name": "DIT Score",
+  "description": "Real-time competition scoring for DefineInfoTech events",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#10b981",
+  "background_color": "#eef2f9",
+  "theme_color": "#211e64",
   "orientation": "portrait",
   "icons": [
     {

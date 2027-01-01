@@ -81,7 +81,7 @@ export function ScoreCardView({
       <div className="flex-1 p-6 max-w-md mx-auto relative z-10 w-full">
         <BlurFade delay={0.1}>
           <div className="text-center mb-6">
-            <p className="text-[11px] uppercase tracking-widest text-muted-foreground font-medium">{eventName}</p>
+            <p className="text-xs uppercase tracking-widest text-muted-foreground font-medium">{eventName}</p>
             <h1 className="text-2xl font-bold mt-2 tracking-tight text-balance">{participantName}</h1>
             <p className="text-sm text-muted-foreground mt-1">{projectTitle}</p>
           </div>
@@ -120,7 +120,7 @@ export function ScoreCardView({
                 >
                   <div>
                     <div className="font-semibold">{stage.name}</div>
-                    <div className="text-[10px] text-muted-foreground">
+                    <div className="text-xs text-muted-foreground">
                       {stageStat ? `${stageStat.judgeCount} judge(s)` : "No scores"}
                     </div>
                   </div>
@@ -152,7 +152,7 @@ export function ScoreCardView({
                     <blockquote className="border-l-2 border-primary/30 pl-3 text-sm text-foreground/80 italic leading-relaxed">
                       &ldquo;{f.text}&rdquo;
                     </blockquote>
-                    <p className="text-[11px] text-muted-foreground text-right font-medium">
+                    <p className="text-xs text-muted-foreground text-right font-medium">
                       — {f.judgeName} ({stageName})
                     </p>
                   </motion.div>
@@ -187,7 +187,7 @@ export function ScoreCardView({
         </BlurFade>
 
         {/* Footer */}
-        <p className="text-[10px] text-center text-muted-foreground mt-8 pb-6">
+        <p className="text-xs text-center text-muted-foreground mt-8 pb-6">
           {eventName} · {eventDate}
         </p>
       </div>

@@ -31,6 +31,37 @@ import {
 } from "@/lib/actions/tracks";
 import type { MappedPanel, MappedTrack, PublicParticipant } from "@/lib/queries";
 
+const TRACK_ACCENTS = [
+  {
+    header: "bg-[#211e64] text-white",
+    border: "border-l-4 border-l-[#211e64]",
+    badge: "bg-white/15 text-white border border-white/25",
+    actionBtn: "border-white/30 bg-white/10 text-white hover:bg-white/20 hover:text-white",
+    ghostBtn: "text-white/90 hover:bg-white/15 hover:text-white",
+  },
+  {
+    header: "bg-[#2d5a9e] text-white",
+    border: "border-l-4 border-l-[#2d5a9e]",
+    badge: "bg-white/15 text-white border border-white/25",
+    actionBtn: "border-white/30 bg-white/10 text-white hover:bg-white/20 hover:text-white",
+    ghostBtn: "text-white/90 hover:bg-white/15 hover:text-white",
+  },
+  {
+    header: "bg-[#3b77b8] text-white",
+    border: "border-l-4 border-l-[#3b77b8]",
+    badge: "bg-white/15 text-white border border-white/25",
+    actionBtn: "border-white/30 bg-white/10 text-white hover:bg-white/20 hover:text-white",
+    ghostBtn: "text-white/90 hover:bg-white/15 hover:text-white",
+  },
+  {
+    header: "bg-[#193066] text-white",
+    border: "border-l-4 border-l-[#193066]",
+    badge: "bg-white/15 text-white border border-white/25",
+    actionBtn: "border-white/30 bg-white/10 text-white hover:bg-white/20 hover:text-white",
+    ghostBtn: "text-white/90 hover:bg-white/15 hover:text-white",
+  },
+] as const;
+
 export function TracksManager({
   eventId,
   initialTracks,
@@ -343,7 +374,7 @@ export function TracksManager({
           >
             <span>Assign Teams ({participants.length})</span>
             {unassignedCount > 0 && (
-              <Badge variant="secondary" className="text-[10px]">
+              <Badge variant="secondary" className="text-xs">
                 {unassignedCount}
               </Badge>
             )}
@@ -405,14 +436,15 @@ export function TracksManager({
         </Card>
       ) : (
         <div className="space-y-4">
-          {tracks.map((track) => {
+          {tracks.map((track, trackIdx) => {
             const tPanels = panelsByTrack.get(track.id) || [];
             const tCount = countsByTrack.get(track.id) || 0;
+            const accent = TRACK_ACCENTS[trackIdx % TRACK_ACCENTS.length];
             const trackLbPath = `/event/${eventId}/leaderboard?track=${encodeURIComponent(track.id)}`;
 
             return (
-              <Card key={track.id}>
-                <CardHeader className="border-b pb-4">
+              <Card key={track.id} className={`py-0 overflow-hidden gap-0 ${accent.border}`}>
+                <CardHeader className={`py-4 px-5 ${accent.header}`}>
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-2">
                       {editingTrackId === track.id ? (
@@ -420,11 +452,13 @@ export function TracksManager({
                           <Input
                             value={editingTrackName}
                             onChange={(e) => setEditingTrackName(e.target.value)}
-                            className="h-8 w-56"
+                            className="h-9 w-56 bg-white text-[#131433]"
                             maxLength={120}
                           />
                           <Button
                             size="sm"
+                            variant="outline"
+                            className={accent.actionBtn}
                             disabled={busy}
                             onClick={() => handleSaveTrackName(track.id)}
                           >
@@ -433,6 +467,7 @@ export function TracksManager({
                           <Button
                             size="sm"
                             variant="ghost"
+                            className={accent.ghostBtn}
                             onClick={() => setEditingTrackId(null)}
                           >
                             Cancel
@@ -440,13 +475,15 @@ export function TracksManager({
                         </div>
                       ) : (
                         <>
-                          <CardTitle>{track.name}</CardTitle>
-                          <Badge variant="outline" className="tabular-nums text-[10px]">
+                          <CardTitle className="text-white text-lg font-semibold">
+                            {track.name}
+                          </CardTitle>
+                          <span className={`px-2.5 py-0.5 rounded-full text-xs font-medium tabular-nums ${accent.badge}`}>
                             {tPanels.length} {tPanels.length === 1 ? "panel" : "panels"}
-                          </Badge>
-                          <Badge variant="secondary" className="tabular-nums text-[10px]">
+                          </span>
+                          <span className={`px-2.5 py-0.5 rounded-full text-xs font-medium tabular-nums ${accent.badge}`}>
                             {tCount} {tCount === 1 ? "team" : "teams"}
-                          </Badge>
+                          </span>
                         </>
                       )}
                     </div>
@@ -455,13 +492,14 @@ export function TracksManager({
                       <Button
                         size="sm"
                         variant="outline"
+                        className={accent.actionBtn}
                         onClick={() => copyUrl(trackLbPath, `${track.name} Leaderboard`)}
                       >
                         <Copy className="w-3.5 h-3.5 mr-1" />
                         Link
                       </Button>
                       <Link href={trackLbPath} target="_blank">
-                        <Button size="sm" variant="outline">
+                        <Button size="sm" variant="outline" className={accent.actionBtn}>
                           Track Leaderboard
                           <ExternalLink className="w-3.5 h-3.5 ml-1" />
                         </Button>
@@ -470,6 +508,7 @@ export function TracksManager({
                         <Button
                           size="sm"
                           variant="outline"
+                          className={accent.actionBtn}
                           disabled={busy}
                           onClick={() => handleAutoDistribute(track.id, false)}
                           title="Evenly distribute unassigned students in this track across its panels"
@@ -481,6 +520,7 @@ export function TracksManager({
                       <Button
                         size="sm"
                         variant="ghost"
+                        className={accent.ghostBtn}
                         onClick={() => {
                           setEditingTrackId(track.id);
                           setEditingTrackName(track.name);
@@ -491,17 +531,18 @@ export function TracksManager({
                       <Button
                         size="sm"
                         variant="ghost"
-                        className="text-destructive"
+                        className="text-white/85 hover:bg-red-500/30 hover:text-white"
                         disabled={busy}
                         onClick={() => handleDeleteTrack(track)}
+                        aria-label={`Delete ${track.name}`}
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-4 h-4" />
                       </Button>
                     </div>
                   </div>
                 </CardHeader>
 
-                <CardContent className="space-y-4 pt-4">
+                <CardContent className="space-y-4 p-5 bg-card">
                   {/* Panels grid */}
                   {tPanels.length > 0 && (
                     <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -513,7 +554,7 @@ export function TracksManager({
                         return (
                           <div
                             key={panel.id}
-                            className="border rounded-xl p-3.5 bg-muted/20 space-y-2.5"
+                            className="border border-border rounded-xl p-4 bg-background/70 hover:border-[#6395cf] transition-colors space-y-2.5"
                           >
                             {editingPanelId === panel.id ? (
                               <div className="space-y-2">
@@ -636,7 +677,7 @@ export function TracksManager({
                   {/* Add panel inside track */}
                   <div className="flex flex-wrap gap-2 items-end pt-2 border-t">
                     <div className="flex-1 min-w-[180px] space-y-1">
-                      <Label className="text-[11px] text-muted-foreground">Add Panel</Label>
+                      <Label className="text-xs text-muted-foreground">Add Panel</Label>
                       <Input
                         placeholder="e.g. Panel 1"
                         value={newPanelNameByTrack[track.id] || ""}
@@ -651,7 +692,7 @@ export function TracksManager({
                       />
                     </div>
                     <div className="w-36 space-y-1">
-                      <Label className="text-[11px] text-muted-foreground">Max Teams (opt.)</Label>
+                      <Label className="text-xs text-muted-foreground">Max Teams (opt.)</Label>
                       <Input
                         type="number"
                         min={1}
@@ -830,8 +871,10 @@ export function TracksManager({
                       key={p.id}
                       type="button"
                       onClick={() => toggleSelect(p.id)}
-                      className={`w-full flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-left text-sm transition-colors cursor-pointer ${
-                        isSelected ? "bg-primary/5" : "hover:bg-muted/30"
+                      className={`w-full flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 text-left text-sm transition-colors cursor-pointer ${
+                        isSelected
+                          ? "bg-[#dfe9f7] border-l-4 border-l-[#211e64]"
+                          : "bg-card hover:bg-muted/40"
                       }`}
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -841,31 +884,37 @@ export function TracksManager({
                           <Square className="w-4 h-4 text-muted-foreground shrink-0" />
                         )}
                         <div className="min-w-0">
-                          <p className="font-medium truncate">
-                            {p.registrationNumber ? `${p.registrationNumber} · ` : ""}
-                            {p.name}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {p.registrationNumber && (
+                              <span className="text-xs font-mono font-semibold bg-muted text-muted-foreground px-1.5 py-0.5 rounded">
+                                {p.registrationNumber}
+                              </span>
+                            )}
+                            <span className="font-semibold text-base text-primary truncate">
+                              {p.name}
+                            </span>
+                          </div>
                           {p.projectTitle && (
-                            <p className="text-xs text-muted-foreground truncate">
+                            <p className="text-xs text-foreground/70 truncate mt-0.5">
                               {p.projectTitle}
                             </p>
                           )}
                         </div>
                       </div>
-                      <div className="flex flex-wrap gap-1 shrink-0">
+                      <div className="flex flex-wrap gap-1.5 shrink-0">
                         {track ? (
-                          <Badge variant="outline" className="text-[10px]">
+                          <span className="text-xs font-medium bg-[#211e64]/10 text-[#211e64] px-2.5 py-0.5 rounded-full">
                             {track.name}
-                          </Badge>
+                          </span>
                         ) : (
-                          <Badge variant="secondary" className="text-[10px]">
+                          <Badge variant="secondary" className="text-xs">
                             No track
                           </Badge>
                         )}
                         {panel && (
-                          <Badge variant="default" className="text-[10px]">
+                          <span className="text-xs font-medium bg-[#2d5a9e] text-white px-2.5 py-0.5 rounded-full">
                             {panel.name}
-                          </Badge>
+                          </span>
                         )}
                       </div>
                     </button>

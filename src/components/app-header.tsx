@@ -79,22 +79,22 @@ export function AppHeader({
         "sticky top-0 z-40 w-full",
         transparent
           ? "bg-transparent"
-          : "bg-background/80 backdrop-blur-lg border-b",
+          : "bg-card/90 backdrop-blur-lg border-b border-t-2 border-t-primary",
       )}
     >
-      <div className={cn("flex items-center justify-between h-14 px-4 mx-auto", maxWidthClass)}>
-        <div className="flex items-center min-w-[72px]">{backButton}</div>
+      <div className={cn("flex items-center justify-between h-14 px-4 sm:px-6 mx-auto", maxWidthClass)}>
+        <div className="flex items-center min-w-[76px]">{backButton}</div>
 
-        <div className="flex-1 text-center min-w-0">
-          {title && <h1 className="text-sm font-semibold truncate">{title}</h1>}
+        <div className="flex-1 text-center min-w-0 px-2">
+          {title && <h1 className="text-base font-semibold truncate">{title}</h1>}
           {subtitle && (
-            <p className="text-[10px] text-muted-foreground truncate leading-tight">
+            <p className="text-xs text-muted-foreground truncate leading-tight mt-0.5">
               {subtitle}
             </p>
           )}
         </div>
 
-        <div className="flex items-center justify-end min-w-[72px]">
+        <div className="flex items-center justify-end min-w-[76px]">
           {rightAction}
         </div>
       </div>

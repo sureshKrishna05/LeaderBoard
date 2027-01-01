@@ -271,7 +271,7 @@ export function ScoringPage({
                     <div className="flex items-center gap-2 flex-wrap">
                       <h2 className="text-lg font-semibold leading-snug">{participantName}</h2>
                       {type === "team" && (
-                        <span className="text-[10px] font-medium bg-primary/10 text-primary px-1.5 py-0.5 rounded">
+                        <span className="text-xs font-medium bg-primary/10 text-primary px-1.5 py-0.5 rounded">
                           Team
                         </span>
                       )}
@@ -317,7 +317,7 @@ export function ScoringPage({
                     ))}
                   </select>
                   {currentRevision !== undefined && (
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       Saved score · rev {currentRevision}
                     </p>
                   )}

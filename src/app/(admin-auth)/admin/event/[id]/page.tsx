@@ -97,7 +97,7 @@ export default async function EventPage({ params }: Props) {
                   {registeredJudges.length.toLocaleString()}
                 </p>
                 {pendingJudgesCount > 0 && (
-                  <Badge variant="secondary" className="text-[10px]">
+                  <Badge variant="secondary" className="text-xs">
                     {pendingJudgesCount} pending
                   </Badge>
                 )}

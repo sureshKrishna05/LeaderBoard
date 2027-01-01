@@ -417,13 +417,13 @@ export function EventManager({
 
           <BlurFade delay={0.2}>
             <div className="mt-3 p-3 bg-muted/50 rounded-lg space-y-1">
-              <p className="text-[11px] text-muted-foreground leading-relaxed">
+              <p className="text-xs text-muted-foreground leading-relaxed">
                 <span className="font-medium text-foreground/70">Supports two formats:</span>
               </p>
-              <p className="text-[10px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 <span className="font-medium">DIT Fair</span> (tab-separated): Email, Power, Location, Table, Names, TeamCount, Grade, Teacher, Project, Category
               </p>
-              <p className="text-[10px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 <span className="font-medium">Simple</span> (comma-separated): <code className="bg-muted px-1 py-0.5 rounded">Name, Project, Grade</code>
               </p>
             </div>
@@ -503,7 +503,7 @@ export function EventManager({
             {/* Teams */}
             {filteredParticipants.filter((p) => p.type === "team").length > 0 && (
               <div>
-                <p className="text-[10px] uppercase tracking-widest text-muted-foreground font-semibold mb-2">
+                <p className="text-xs uppercase tracking-widest text-muted-foreground font-semibold mb-2">
                   Teams ({filteredParticipants.filter((p) => p.type === "team").length})
                 </p>
                 <div className="space-y-2">
@@ -515,24 +515,39 @@ export function EventManager({
                         initial={{ opacity: 0, y: 10 }}
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, x: -200, transition: { duration: 0.25 } }}
-                        className="p-4 rounded-xl border border-primary/20 bg-primary/[0.02] group hover:bg-primary/[0.04] transition-colors"
+                        className="p-4 rounded-xl border border-border bg-card border-l-4 border-l-[#211e64] group hover:border-[#6395cf] hover:shadow-sm transition-colors"
                       >
                         <div className="flex items-start justify-between mb-2">
                           <div
-                            className="cursor-pointer flex-1"
+                            className="cursor-pointer flex-1 min-w-0"
                             onClick={() => router.push(`/card/${eventId}/${p.id}`)}
                           >
-                            <div className="flex items-center gap-2">
-                              <span className="font-semibold text-sm">
-                                {p.name} {p.registrationNumber && <span className="text-muted-foreground">{p.registrationNumber}</span>}
+                            <div className="flex flex-wrap items-center gap-2">
+                              {p.registrationNumber && (
+                                <span className="text-xs font-mono font-semibold bg-muted text-muted-foreground px-2 py-0.5 rounded">
+                                  {p.registrationNumber}
+                                </span>
+                              )}
+                              <span className="font-semibold text-base text-primary">
+                                {p.name}
                               </span>
-                              <span className="text-[10px] font-medium bg-primary/10 text-primary px-1.5 py-0.5 rounded">
+                              <span className="text-xs font-medium bg-[#dbe6f6] text-[#211e64] border border-[#b9cde8] px-2 py-0.5 rounded-full">
                                 {p.members?.length || 0} members
                               </span>
+                              {p.trackId && trackNameById.get(p.trackId) && (
+                                <span className="text-xs font-medium bg-[#211e64]/10 text-[#211e64] px-2 py-0.5 rounded-full">
+                                  {trackNameById.get(p.trackId)}
+                                </span>
+                              )}
+                              {p.panelId && panelNameById.get(p.panelId) && (
+                                <span className="text-xs font-medium bg-[#2d5a9e] text-white px-2 py-0.5 rounded-full">
+                                  {panelNameById.get(p.panelId)}
+                                </span>
+                              )}
                             </div>
-                            <div className="text-xs text-muted-foreground mt-0.5">
+                            <div className="text-sm text-foreground/75 mt-1">
                               {p.projectTitle && <span>{p.projectTitle}</span>}
-                              {p.projectCategory && <span className="ml-1.5">· {p.projectCategory}</span>}
+                              {p.projectCategory && <span className="ml-1.5 text-muted-foreground">· {p.projectCategory}</span>}
                             </div>
                           </div>
                           <div className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -560,7 +575,7 @@ export function EventManager({
                         <div className="space-y-1 ml-1">
                           {p.members?.map((member, i) => (
                             <div key={i} className="flex items-center gap-2">
-                              <div className="w-5 h-5 rounded-full bg-primary/10 text-primary flex items-center justify-center text-[9px] font-bold shrink-0">
+                              <div className="w-5 h-5 rounded-full bg-primary/10 text-primary flex items-center justify-center text-xs font-bold shrink-0">
                                 {member.charAt(0).toUpperCase()}
                               </div>
                               <span className="text-xs">{member}</span>
@@ -578,7 +593,7 @@ export function EventManager({
             {/* Individuals */}
             {filteredParticipants.filter((p) => p.type !== "team").length > 0 && (
               <div>
-                <p className="text-[10px] uppercase tracking-widest text-muted-foreground font-semibold mb-2">
+                <p className="text-xs uppercase tracking-widest text-muted-foreground font-semibold mb-2">
                   Individual ({filteredParticipants.filter((p) => p.type !== "team").length})
                 </p>
                 <div className="space-y-2">
@@ -590,18 +605,25 @@ export function EventManager({
                         initial={{ opacity: 0, y: 10 }}
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, x: -200, transition: { duration: 0.25 } }}
-                        className="flex items-center justify-between p-3 rounded-lg border group hover:bg-muted/30 transition-colors"
+                        className="flex items-center justify-between p-3.5 rounded-xl border border-border bg-card border-l-4 border-l-[#3b77b8] group hover:border-[#6395cf] hover:shadow-sm transition-colors"
                       >
                         <div
                           className="min-w-0 mr-3 flex-1 cursor-pointer"
                           onClick={() => router.push(`/card/${eventId}/${p.id}`)}
                         >
-                          <div className="font-medium text-sm">
-                            {p.name} {p.registrationNumber && <span className="text-muted-foreground">{p.registrationNumber}</span>}
+                          <div className="flex flex-wrap items-center gap-2">
+                            {p.registrationNumber && (
+                              <span className="text-xs font-mono font-semibold bg-muted text-muted-foreground px-2 py-0.5 rounded">
+                                {p.registrationNumber}
+                              </span>
+                            )}
+                            <span className="font-semibold text-base text-primary">
+                              {p.name}
+                            </span>
                           </div>
-                          <div className="text-xs text-muted-foreground mt-0.5">
+                          <div className="text-sm text-foreground/75 mt-1">
                             {p.projectTitle && <span>{p.projectTitle}</span>}
-                            {p.projectCategory && <span className="ml-1.5">· {p.projectCategory}</span>}
+                            {p.projectCategory && <span className="ml-1.5 text-muted-foreground">· {p.projectCategory}</span>}
                           </div>
 
                         </div>
@@ -633,43 +655,52 @@ export function EventManager({
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, x: -200, transition: { duration: 0.25 } }}
                   transition={{ duration: 0.2 }}
-                  className="flex items-center justify-between p-3 rounded-lg border group hover:bg-muted/30 transition-colors"
+                  className={`flex items-center justify-between p-3.5 rounded-xl border border-border bg-card border-l-4 group hover:border-[#6395cf] hover:shadow-sm transition-colors ${
+                    p.type === "team" ? "border-l-[#211e64]" : "border-l-[#3b77b8]"
+                  }`}
                 >
                   <div
                     className="min-w-0 mr-3 flex-1 cursor-pointer"
                     onClick={() => router.push(`/card/${eventId}/${p.id}`)}
                   >
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium text-sm">
-                        {p.name} {p.registrationNumber && <span className="text-muted-foreground">{p.registrationNumber}</span>}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {p.registrationNumber && (
+                        <span className="shrink-0 text-xs font-mono font-semibold bg-muted text-muted-foreground px-2 py-0.5 rounded">
+                          {p.registrationNumber}
+                        </span>
+                      )}
+                      <span className="font-semibold text-base text-primary">
+                        {p.name}
                       </span>
                       {p.type === "team" ? (
-                        <span className="shrink-0 text-[10px] font-medium bg-primary/10 text-primary px-1.5 py-0.5 rounded">
+                        <span className="shrink-0 text-xs font-medium bg-[#dbe6f6] text-[#211e64] border border-[#b9cde8] px-2 py-0.5 rounded-full">
                           Team · {p.members?.length || 0}
                         </span>
                       ) : (
-                        <span className="shrink-0 text-[10px] font-medium bg-muted text-muted-foreground px-1.5 py-0.5 rounded">
+                        <span className="shrink-0 text-xs font-medium bg-muted text-muted-foreground px-2 py-0.5 rounded-full">
                           Solo
                         </span>
                       )}
                       {p.trackId && trackNameById.get(p.trackId) && (
-                        <span className="shrink-0 text-[10px] font-medium border px-1.5 py-0.5 rounded">
+                        <span className="shrink-0 text-xs font-medium bg-[#211e64]/10 text-[#211e64] px-2 py-0.5 rounded-full">
                           {trackNameById.get(p.trackId)}
-                          {p.panelId && panelNameById.get(p.panelId)
-                            ? ` · ${panelNameById.get(p.panelId)}`
-                            : ""}
+                        </span>
+                      )}
+                      {p.panelId && panelNameById.get(p.panelId) && (
+                        <span className="shrink-0 text-xs font-medium bg-[#2d5a9e] text-white px-2 py-0.5 rounded-full">
+                          {panelNameById.get(p.panelId)}
                         </span>
                       )}
                     </div>
-                    <div className="text-xs text-muted-foreground mt-0.5">
+                    <div className="text-sm text-foreground/75 mt-1">
                       {p.projectTitle && <span>{p.projectTitle}</span>}
-                      {p.projectCategory && <span className="ml-1.5">· {p.projectCategory}</span>}
+                      {p.projectCategory && <span className="ml-1.5 text-muted-foreground">· {p.projectCategory}</span>}
                     </div>
                     {/* Team members shown inline */}
                     {p.type === "team" && p.members && p.members.length > 0 && (
-                      <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+                      <div className="flex items-center gap-1.5 mt-2 flex-wrap">
                         {p.members.map((member, i) => (
-                          <span key={i} className="text-[10px] bg-primary/5 text-primary/80 px-2 py-0.5 rounded-full">
+                          <span key={i} className="text-xs bg-muted/80 text-foreground/80 px-2.5 py-0.5 rounded-full">
                             {member}
                           </span>
                         ))}

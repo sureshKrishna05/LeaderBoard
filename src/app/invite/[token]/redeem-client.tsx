@@ -47,7 +47,7 @@ export function RedeemInviteClient({ inviteToken }: { inviteToken: string }) {
           {busy ? "Activating..." : "Activate Judge Session"}
         </Button>
 
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           Each invitation works once. If you lose access, ask the organizer to reissue your link.
         </p>
       </div>

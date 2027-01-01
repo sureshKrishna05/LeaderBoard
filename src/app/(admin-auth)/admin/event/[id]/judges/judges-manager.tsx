@@ -192,7 +192,7 @@ function CascadingTrackPanelPicker({
               const tPanels = panels.filter((p) => p.trackId === t.id);
               return (
                 <div key={t.id} className="space-y-1.5">
-                  <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                     {t.name}
                   </p>
                   {tPanels.length === 0 ? (
@@ -216,7 +216,7 @@ function CascadingTrackPanelPicker({
                           >
                             <span>{checked ? "✓" : "+"}</span>
                             <span>{p.name}</span>
-                            <span className="text-[10px] opacity-75 tabular-nums">
+                            <span className="text-xs opacity-75 tabular-nums">
                               ({teamCount}t · {jCount}j)
                             </span>
                           </button>
@@ -232,6 +232,13 @@ function CascadingTrackPanelPicker({
     </div>
   );
 }
+
+const TRACK_ACCENTS = [
+  { header: "bg-[#211e64] text-white", border: "border-l-4 border-l-[#211e64]", badge: "bg-white/15 text-white border border-white/25", btn: "border-white/30 bg-white/10 text-white hover:bg-white/20 hover:text-white", ghost: "text-white/90 hover:bg-white/15 hover:text-white" },
+  { header: "bg-[#2d5a9e] text-white", border: "border-l-4 border-l-[#2d5a9e]", badge: "bg-white/15 text-white border border-white/25", btn: "border-white/30 bg-white/10 text-white hover:bg-white/20 hover:text-white", ghost: "text-white/90 hover:bg-white/15 hover:text-white" },
+  { header: "bg-[#3b77b8] text-white", border: "border-l-4 border-l-[#3b77b8]", badge: "bg-white/15 text-white border border-white/25", btn: "border-white/30 bg-white/10 text-white hover:bg-white/20 hover:text-white", ghost: "text-white/90 hover:bg-white/15 hover:text-white" },
+  { header: "bg-[#193066] text-white", border: "border-l-4 border-l-[#193066]", badge: "bg-white/15 text-white border border-white/25", btn: "border-white/30 bg-white/10 text-white hover:bg-white/20 hover:text-white", ghost: "text-white/90 hover:bg-white/15 hover:text-white" },
+] as const;
 
 export function JudgesManager({
   eventId,
@@ -905,7 +912,7 @@ export function JudgesManager({
               : "—"}
           </p>
           {stats.totalExpected > 0 && (
-            <p className="text-[11px] text-muted-foreground tabular-nums">
+            <p className="text-xs text-muted-foreground tabular-nums">
               {stats.totalDone} / {stats.totalExpected} evaluations
             </p>
           )}
@@ -1016,34 +1023,36 @@ export function JudgesManager({
               </CardContent>
             </Card>
           ) : (
-            tracks.map((track) => {
+            tracks.map((track, trackIdx) => {
               const tPanels = panelsByTrack.get(track.id) || [];
               const tTeams = progress.participantCountsByTrack[track.id] || 0;
+              const accent = TRACK_ACCENTS[trackIdx % TRACK_ACCENTS.length];
               const trackLbPath = `/event/${eventId}/leaderboard?track=${encodeURIComponent(track.id)}`;
 
               return (
-                <div key={track.id} className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-base font-semibold">{track.name}</h3>
-                      <Badge variant="outline" className="text-[10px] tabular-nums">
+                <div key={track.id} className={`rounded-xl border bg-card/60 overflow-hidden ${accent.border}`}>
+                  <div className={`px-4 py-3 flex flex-wrap items-center justify-between gap-2 ${accent.header}`}>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-base sm:text-lg font-semibold text-white">{track.name}</h3>
+                      <span className={`px-2.5 py-0.5 rounded-full text-xs font-medium tabular-nums ${accent.badge}`}>
                         {tPanels.length} {tPanels.length === 1 ? "panel" : "panels"}
-                      </Badge>
-                      <Badge variant="secondary" className="text-[10px] tabular-nums">
+                      </span>
+                      <span className={`px-2.5 py-0.5 rounded-full text-xs font-medium tabular-nums ${accent.badge}`}>
                         {tTeams} {tTeams === 1 ? "team" : "teams"}
-                      </Badge>
+                      </span>
                     </div>
                     <div className="flex gap-1.5">
                       <Button
                         size="sm"
                         variant="ghost"
+                        className={accent.ghost}
                         onClick={() => copyUrl(trackLbPath, `${track.name} Leaderboard`)}
                       >
                         <Copy className="w-3.5 h-3.5 mr-1" />
                         Copy Link
                       </Button>
                       <Link href={trackLbPath} target="_blank">
-                        <Button size="sm" variant="outline">
+                        <Button size="sm" variant="outline" className={accent.btn}>
                           Track Leaderboard
                           <ExternalLink className="w-3.5 h-3.5 ml-1" />
                         </Button>
@@ -1051,6 +1060,7 @@ export function JudgesManager({
                     </div>
                   </div>
 
+                  <div className="p-4">
                   {tPanels.length === 0 ? (
                     <div className="border border-dashed rounded-xl p-5 text-sm text-muted-foreground flex items-center justify-between gap-2">
                       <span>No panels added in {track.name} yet.</span>
@@ -1139,7 +1149,7 @@ export function JudgesManager({
 
                             {/* Visual progress bar */}
                             <div className="space-y-1">
-                              <div className="flex items-center justify-between text-[11px] font-medium tabular-nums">
+                              <div className="flex items-center justify-between text-xs font-medium tabular-nums">
                                 <span className="text-muted-foreground">
                                   {expected > 0 ? `${done}/${expected}` : "No scores yet"}
                                 </span>
@@ -1215,6 +1225,7 @@ export function JudgesManager({
                       })}
                     </div>
                   )}
+                  </div>
                 </div>
               );
             })
@@ -1239,7 +1250,7 @@ export function JudgesManager({
                   >
                     <span className="font-medium">{j.displayName}</span>
                     {j.username && (
-                      <code className="text-[10px] text-muted-foreground">@{j.username}</code>
+                      <code className="text-xs text-muted-foreground">@{j.username}</code>
                     )}
                     <Button size="sm" variant="outline" onClick={() => openShuffle(j, "move")}>
                       Assign
@@ -1355,20 +1366,20 @@ export function JudgesManager({
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-medium">{j.displayName}</span>
                             {j.username && (
-                              <code className="text-[11px] px-1.5 py-0.5 rounded bg-muted">
+                              <code className="text-xs px-1.5 py-0.5 rounded bg-muted">
                                 @{j.username}
                               </code>
                             )}
-                            <Badge variant={statusBadgeVariant(j.status)} className="uppercase text-[10px]">
+                            <Badge variant={statusBadgeVariant(j.status)} className="uppercase text-xs">
                               {j.status}
                             </Badge>
-                            <span className="text-[11px] text-muted-foreground">
+                            <span className="text-xs text-muted-foreground">
                               {sourceLabel(j.source)} · {scoredTotal} scored
                             </span>
                           </div>
                           <div className="flex flex-wrap gap-1">
                             {j.assignedPanelIds.length === 0 ? (
-                              <Badge variant="secondary" className="text-[10px]">
+                              <Badge variant="secondary" className="text-xs">
                                 Unassigned
                               </Badge>
                             ) : (
@@ -1377,7 +1388,7 @@ export function JudgesManager({
                                 if (!pnl) return null;
                                 const trk = trackById.get(pnl.trackId);
                                 return (
-                                  <Badge key={pid} variant="outline" className="text-[10px]">
+                                  <Badge key={pid} variant="outline" className="text-xs">
                                     {trk ? `${trk.name} · ` : ""}
                                     {pnl.name}
                                   </Badge>

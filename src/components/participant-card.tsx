@@ -96,7 +96,7 @@ export function ParticipantCard({
               {name}
             </span>
             {type === "team" && (
-              <span className="shrink-0 text-[9px] font-medium bg-primary/10 text-primary px-1.5 py-0.5 rounded">
+              <span className="shrink-0 text-xs font-medium bg-primary/10 text-primary px-1.5 py-0.5 rounded">
                 Team
               </span>
             )}
@@ -110,7 +110,7 @@ export function ParticipantCard({
               {members.map((m, i) => (
                 <span
                   key={i}
-                  className="text-[10px] bg-primary/5 text-primary/70 px-1.5 py-0.5 rounded-full"
+                  className="text-xs bg-primary/5 text-primary/70 px-1.5 py-0.5 rounded-full"
                 >
                   {m}
                 </span>

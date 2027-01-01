@@ -221,7 +221,7 @@ export function LeaderboardView({
         <div className="max-w-full xl:max-w-7xl mx-auto">
           {/* Header */}
           <div className="text-center mb-6 space-y-2.5">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-100/80 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200 text-[11px] font-semibold tracking-wider uppercase">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-100/80 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200 text-xs font-semibold tracking-wider uppercase">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
               {activePanel && activeTrack
                 ? "Panel Live"
@@ -292,7 +292,7 @@ export function LeaderboardView({
                     type="button"
                     onClick={() => selectScope(selectedTrackId, null)}
                     className={cn(
-                      "px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer",
+                      "px-2.5 py-1 text-xs font-medium rounded-md border transition-colors cursor-pointer",
                       !selectedPanelId
                         ? "bg-foreground text-background border-foreground"
                         : "bg-muted/50 text-muted-foreground border-transparent hover:text-foreground",
@@ -306,7 +306,7 @@ export function LeaderboardView({
                       type="button"
                       onClick={() => selectScope(selectedTrackId, p.id)}
                       className={cn(
-                        "px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer",
+                        "px-2.5 py-1 text-xs font-medium rounded-md border transition-colors cursor-pointer",
                         selectedPanelId === p.id
                           ? "bg-foreground text-background border-foreground"
                           : "bg-muted/50 text-muted-foreground border-transparent hover:text-foreground",
@@ -323,7 +323,7 @@ export function LeaderboardView({
           {/* Judges who scored */}
           {judgeNames.length > 0 && (
             <div className="flex flex-wrap items-center justify-center gap-2 mb-6">
-              <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-medium">
+              <span className="text-xs text-muted-foreground uppercase tracking-wider font-medium">
                 Judges:
               </span>
               {judgeNames.map((name) => (
@@ -354,7 +354,7 @@ export function LeaderboardView({
                   key={mode}
                   onClick={() => setSortMode(mode)}
                   className={cn(
-                    "px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer",
+                    "px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer",
                     sortMode === mode
                       ? "bg-background shadow-sm text-foreground"
                       : "text-muted-foreground hover:text-foreground",
@@ -376,7 +376,7 @@ export function LeaderboardView({
                   key={mode}
                   onClick={() => setGroupMode(mode)}
                   className={cn(
-                    "px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer",
+                    "px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer",
                     groupMode === mode
                       ? "bg-background shadow-sm text-foreground"
                       : "text-muted-foreground hover:text-foreground",
@@ -434,7 +434,7 @@ export function LeaderboardView({
                         <h3 className="text-xs uppercase tracking-widest text-muted-foreground font-semibold">
                           {groupName} Grade
                         </h3>
-                        <span className="text-[10px] text-muted-foreground">
+                        <span className="text-xs text-muted-foreground">
                           {groupSorted.length} participant
                           {groupSorted.length !== 1 ? "s" : ""}
                         </span>
@@ -541,12 +541,12 @@ export function LeaderboardView({
                                     {entry.participant.registrationNumber && ` ${entry.participant.registrationNumber}`}
                                   </span>
                                   {entry.participant.type === "team" && (
-                                    <span className="text-[9px] font-medium bg-primary/10 text-primary px-1.5 py-0.5 rounded shrink-0">
+                                    <span className="text-xs font-medium bg-primary/10 text-primary px-1.5 py-0.5 rounded shrink-0">
                                       Team
                                     </span>
                                   )}
                                   {entry.participant.grade && (
-                                    <span className="text-[9px] bg-muted text-muted-foreground px-1.5 py-0.5 rounded shrink-0">
+                                    <span className="text-xs bg-muted text-muted-foreground px-1.5 py-0.5 rounded shrink-0">
                                       {entry.participant.grade}
                                     </span>
                                   )}
@@ -560,7 +560,7 @@ export function LeaderboardView({
                                         (m, mi) => (
                                           <span
                                             key={mi}
-                                            className="text-[10px] bg-primary/5 text-primary/70 px-1.5 py-0.5 rounded-full"
+                                            className="text-xs bg-primary/5 text-primary/70 px-1.5 py-0.5 rounded-full"
                                           >
                                             {m}
                                           </span>
@@ -573,12 +573,12 @@ export function LeaderboardView({
                                     {entry.participant.projectTitle}
                                   </span>
                                   {entry.participant.table && (
-                                    <span className="text-[10px] text-muted-foreground/60">
+                                    <span className="text-xs text-muted-foreground/60">
                                       · Table {entry.participant.table}
                                     </span>
                                   )}
                                   {entry.participant.location && (
-                                    <span className="text-[10px] text-muted-foreground/60">
+                                    <span className="text-xs text-muted-foreground/60">
                                       · Loc {entry.participant.location}
                                     </span>
                                   )}
@@ -616,12 +616,12 @@ export function LeaderboardView({
                                     "0.0"
                                   )}
                                 </div>
-                                <div className="text-[9px] text-muted-foreground">
+                                <div className="text-xs text-muted-foreground">
                                   /{maxGrandTotal}
                                 </div>
                                 {entry.noShowCount > 0 &&
                                   entry.noShowCount === entry.judgeCount && (
-                                    <div className="text-[9px] font-medium text-red-400">
+                                    <div className="text-xs font-medium text-red-400">
                                       No Show
                                     </div>
                                   )}
