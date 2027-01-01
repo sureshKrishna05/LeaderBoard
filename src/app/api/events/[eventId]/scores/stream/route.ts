@@ -26,11 +26,11 @@ const MAX_STREAM_LIFETIME_MS = 15 * 60 * 1000; // 15 min max TTL (clean resync)
 const MAX_BUFFER_BYTES = 128 * 1024; // Disconnect slow readers cleanly with resync
 const MAX_ACTIVE_PER_REPLICA = Math.max(
   10,
-  Number(process.env.SSE_MAX_CONNECTIONS_PER_REPLICA || 300),
+  Number(process.env.SSE_MAX_CONNECTIONS_PER_REPLICA || 750),
 );
 const MAX_ACTIVE_PER_IP = Math.max(
   2,
-  Number(process.env.SSE_MAX_CONNECTIONS_PER_IP || 40),
+  Number(process.env.SSE_MAX_CONNECTIONS_PER_IP || 1200),
 );
 
 const globalForSse = globalThis as unknown as {

@@ -35,21 +35,21 @@ interface BucketConfig {
   failClosed: boolean;
 }
 
-// Tuned for venue Wi-Fi NAT (multiple judges/viewers behind 1 shared IP)
-// while strictly capping per-judge writes and unauthenticated bursts (F-03).
+// Tuned for 1,000+ students sharing venue/campus Wi-Fi NAT (1-2 public IPs)
+// while keeping strict per-account & per-judge write/brute-force limits (F-03).
 const BUCKETS: Record<RateLimitBucket, BucketConfig> = {
-  global_admission: { limit: 600, windowSec: 10, failClosed: false },
-  login_ip: { limit: 10, windowSec: 60, failClosed: true },
+  global_admission: { limit: 2000, windowSec: 10, failClosed: false },
+  login_ip: { limit: 30, windowSec: 60, failClosed: true },
   login_account: { limit: 8, windowSec: 300, failClosed: true },
-  enroll_ip: { limit: 40, windowSec: 60, failClosed: true },
-  score_ip_coarse: { limit: 600, windowSec: 60, failClosed: true },
+  enroll_ip: { limit: 120, windowSec: 60, failClosed: true },
+  score_ip_coarse: { limit: 1500, windowSec: 60, failClosed: true },
   score_judge: { limit: 45, windowSec: 60, failClosed: true },
-  read_ip: { limit: 180, windowSec: 60, failClosed: false },
+  read_ip: { limit: 1200, windowSec: 60, failClosed: false },
   export: { limit: 10, windowSec: 60, failClosed: true },
   import: { limit: 10, windowSec: 60, failClosed: true },
-  sse_open: { limit: 120, windowSec: 60, failClosed: false },
-  og_image: { limit: 30, windowSec: 60, failClosed: false },
-  admin: { limit: 90, windowSec: 60, failClosed: true },
+  sse_open: { limit: 1200, windowSec: 60, failClosed: false },
+  og_image: { limit: 60, windowSec: 60, failClosed: false },
+  admin: { limit: 120, windowSec: 60, failClosed: true },
 };
 
 // Sliding-window-approximated atomic fixed window with finite TTL and safe bounded key check.
