@@ -36,7 +36,9 @@ export default async function EventPage({ params }: Props) {
     listEventJudges(id),
   ]);
 
-  const judgeNames = new Set(scores.map((d) => d.judgeName));
+  const registeredJudges = judgesResult.judges || [];
+  const pendingJudgesCount = registeredJudges.filter((j) => j.status === "pending").length;
+  const scoringJudgesCount = new Set(scores.map((d) => d.judgeName)).size;
 
   return (
     <div className="min-h-dvh bg-background flex flex-col">
@@ -52,16 +54,28 @@ export default async function EventPage({ params }: Props) {
           <p className="text-sm text-muted-foreground">
             <span className="tabular-nums">{participants.length}</span>{" "}
             participants ·{" "}
-            <span className="tabular-nums">{judgeNames.size}</span> judges ·{" "}
-            <span className="tabular-nums">{scores.length}</span> scores
+            <span className="tabular-nums">{registeredJudges.length || scoringJudgesCount}</span>{" "}
+            judges
+            {pendingJudgesCount > 0 && (
+              <span className="text-amber-600 font-medium">
+                {" "}({pendingJudgesCount} pending)
+              </span>
+            )}{" "}
+            · <span className="tabular-nums">{scores.length}</span> scores
           </p>
         </div>
 
         {/* Action buttons */}
         <div className="flex flex-wrap gap-2 mb-8">
-          <Link href={`/admin/event/${event.id}/qr`} className="flex-1 min-w-[120px]">
+          <Link href={`/admin/event/${event.id}/judges`} className="flex-1 min-w-[140px]">
+            <Button className="w-full cursor-pointer">
+              Manage Judges
+              {pendingJudgesCount > 0 ? ` (${pendingJudgesCount} pending)` : ""}
+            </Button>
+          </Link>
+          <Link href={`/admin/event/${event.id}/qr`} className="flex-1 min-w-[140px]">
             <Button variant="outline" className="w-full cursor-pointer">
-              Print QR Sheet
+              Invites &amp; QR
             </Button>
           </Link>
           <Link
@@ -81,7 +95,11 @@ export default async function EventPage({ params }: Props) {
             eventId={event.id}
             initialMode={event.leaderboardMode as "hidden" | "live" | "revealed"}
             initialPaused={event.scoringPaused}
-            initialJudges={judgesResult.judges || []}
+            judgeCount={registeredJudges.length}
+            pendingCount={pendingJudgesCount}
+            accountCount={
+              registeredJudges.filter((j) => j.hasPassword || j.source === "account").length
+            }
           />
 
           <StageManager eventId={event.id} initialStages={event.stages} />

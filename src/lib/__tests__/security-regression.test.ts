@@ -190,6 +190,9 @@ describe("F-07 telemetry & error scrubbing", () => {
     expect(sanitizeRouteForLog("/score/SECRET/rate/p1")).toBe(
       "/score/[redacted]/rate/[participantId]",
     );
+    expect(sanitizeRouteForLog("/admin/event/ev123/judges")).toBe(
+      "/admin/event/[id]/judges",
+    );
     expect(sanitizeRouteForLog("/unknown/secret/path")).toBe("/other");
   });
 

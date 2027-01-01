@@ -21,6 +21,7 @@ const ROUTE_PATTERNS: { regex: RegExp; template: string }[] = [
   { regex: /^\/admin\/login$/, template: "/admin/login" },
   { regex: /^\/admin\/dashboard$/, template: "/admin/dashboard" },
   { regex: /^\/admin\/event\/new$/, template: "/admin/event/new" },
+  { regex: /^\/admin\/event\/[^/]+\/judges$/, template: "/admin/event/[id]/judges" },
   { regex: /^\/admin\/event\/[^/]+\/qr$/, template: "/admin/event/[id]/qr" },
   { regex: /^\/admin\/event\/[^/]+$/, template: "/admin/event/[id]" },
   { regex: /^\/score\/[^/]+\/rate\/[^/]+$/, template: "/score/[redacted]/rate/[participantId]" },
