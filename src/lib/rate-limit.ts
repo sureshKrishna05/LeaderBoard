@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 import { ensureRedisConnected } from "@/lib/redis";
 import { getClientIp, getSafeRequestId } from "@/lib/client-ip";
 import { logger, scrubErrorMessage } from "@/lib/logger";
+import { recordRateLimit } from "@/lib/metrics";
 
 export { getClientIp, getSafeRequestId };
 
@@ -131,6 +132,7 @@ export async function checkRateLimit(
         },
         "Rate limit exceeded",
       );
+      recordRateLimit(bucket, "throttled");
       return {
         allowed: false,
         status: "throttled",
@@ -139,6 +141,7 @@ export async function checkRateLimit(
       };
     }
 
+    recordRateLimit(bucket, "allowed");
     return {
       allowed: true,
       status: "allowed",
@@ -157,6 +160,7 @@ export async function checkRateLimit(
       "Rate limiter Redis unavailable",
     );
 
+    recordRateLimit(bucket, "unavailable");
     if (config.failClosed) {
       return {
         allowed: false,

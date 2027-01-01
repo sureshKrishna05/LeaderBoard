@@ -36,6 +36,25 @@ export async function register() {
       }
     }
 
+    if (!isBuild) {
+      const { registerPoolStatsProvider, startMetricsServer } = await import(
+        "@/lib/metrics"
+      );
+      const { getExistingPoolStats } = await import("@/db");
+      registerPoolStatsProvider(getExistingPoolStats);
+      const metricsServer = startMetricsServer();
+      if (metricsServer) {
+        logger.info(
+          {
+            event: "startup.metrics_ready",
+            port: Number(process.env.METRICS_PORT || 9100),
+            instance: process.env.APP_INSTANCE || process.env.HOSTNAME || "local",
+          },
+          "Internal Prometheus metrics server started",
+        );
+      }
+    }
+
     logger.info(
       {
         event: "startup.ready",

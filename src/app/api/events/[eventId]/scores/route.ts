@@ -13,24 +13,35 @@ import {
   rateLimitErrorMessage,
 } from "@/lib/rate-limit";
 import { entityIdSchema } from "@/lib/schemas";
+import { recordHttpRequest } from "@/lib/metrics";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+const ROUTE_LABEL = "/api/events/[eventId]/scores";
 
 export async function GET(
   request: Request,
   { params }: { params: Promise<{ eventId: string }> },
 ) {
+  const startedAt = process.hrtime.bigint();
+  const track = (status: number) => {
+    const durSec = Number(process.hrtime.bigint() - startedAt) / 1e9;
+    recordHttpRequest(ROUTE_LABEL, status, durSec);
+  };
+
   const { eventId } = await params;
   const ip = getClientIp(request.headers);
   const requestId = getSafeRequestId(request.headers);
 
   const rl = await checkRateLimit("read_ip", ip ?? "missing_ip", { ip, requestId });
   if (!rl.allowed) {
+    const status = rl.status === "unavailable" ? 503 : 429;
+    track(status);
     return NextResponse.json(
       { error: rateLimitErrorMessage(rl) },
       {
-        status: rl.status === "unavailable" ? 503 : 429,
+        status,
         headers: {
           "Retry-After": String(rl.retryAfterSec),
           "Cache-Control": "private, no-store",
@@ -41,6 +52,7 @@ export async function GET(
 
   const idCheck = entityIdSchema.safeParse(eventId);
   if (!idCheck.success) {
+    track(404);
     return NextResponse.json(
       { error: "Event not found" },
       { status: 404, headers: { "Cache-Control": "private, no-store" } },
@@ -53,6 +65,7 @@ export async function GET(
   ]);
 
   if (!event) {
+    track(404);
     return NextResponse.json(
       { error: "Event not found" },
       { status: 404, headers: { "Cache-Control": "private, no-store" } },
@@ -67,6 +80,7 @@ export async function GET(
   });
 
   if (!allowed) {
+    track(403);
     return NextResponse.json(
       { error: "Results are currently hidden", visibilityVersion: event.visibilityVersion },
       { status: 403, headers: { "Cache-Control": "private, no-store" } },
@@ -85,6 +99,7 @@ export async function GET(
     ? await listScoresByEvent(event.id, includeFeedback)
     : await getCoalescedPublicScoresSnapshot(event.id, event.visibilityVersion);
 
+  track(200);
   return NextResponse.json(
     {
       visibilityVersion: event.visibilityVersion,

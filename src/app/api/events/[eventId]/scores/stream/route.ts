@@ -15,6 +15,7 @@ import {
 } from "@/lib/rate-limit";
 import { entityIdSchema } from "@/lib/schemas";
 import { logger, scrubErrorMessage } from "@/lib/logger";
+import { recordSseEvent, setSseActiveConnections } from "@/lib/metrics";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -56,12 +57,14 @@ function acquireSseSlot(ipKey: string): boolean {
   }
   globalForSse.__sseActiveTotal = total + 1;
   ipMap.set(ipKey, byIp + 1);
+  setSseActiveConnections(globalForSse.__sseActiveTotal);
   return true;
 }
 
 function releaseSseSlot(ipKey: string) {
   const total = globalForSse.__sseActiveTotal || 0;
   globalForSse.__sseActiveTotal = Math.max(0, total - 1);
+  setSseActiveConnections(globalForSse.__sseActiveTotal);
   const ipMap = getIpMap();
   const next = (ipMap.get(ipKey) || 1) - 1;
   if (next <= 0) ipMap.delete(ipKey);
@@ -133,6 +136,7 @@ export async function GET(
   }
 
   if (!acquireSseSlot(ipKey)) {
+    recordSseEvent("capacity_rejected");
     logger.warn(
       { event: "sse.capacity_rejected", eventId: event.id, ip: ip ?? undefined, requestId },
       "SSE active connection cap reached",
@@ -179,6 +183,7 @@ export async function GET(
       slotReleased = true;
       releaseSseSlot(ipKey);
     }
+    recordSseEvent(reason === "slow_reader" || reason === "visibility_hidden" ? reason : "disconnected");
 
     logger.info(
       {
@@ -236,6 +241,7 @@ export async function GET(
         return;
       }
 
+      recordSseEvent("connected");
       logger.info(
         {
           event: "sse.connected",

@@ -29,6 +29,7 @@ import {
 import { dispatchOutboxMessage } from "@/lib/outbox";
 import { hashCanonicalRequest } from "@/lib/tokens";
 import { logger, scrubErrorMessage } from "@/lib/logger";
+import { recordScoreSubmission } from "@/lib/metrics";
 
 export interface ScoreActionResponse {
   success?: boolean;
@@ -481,6 +482,7 @@ async function executeJudgeScoreMutation(params: {
     }
 
     if (txResult.response.success) {
+      recordScoreSubmission(params.action, Boolean(txResult.response.replayed));
       logger.info(
         {
           event:

@@ -39,6 +39,16 @@ export const db = new Proxy({} as NodePgDatabase<typeof schema>, {
   },
 });
 
+export function getExistingPoolStats(): { total: number; idle: number; waiting: number } | null {
+  const pool = globalForDb.__pgPool;
+  if (!pool) return null;
+  return {
+    total: pool.totalCount,
+    idle: pool.idleCount,
+    waiting: pool.waitingCount,
+  };
+}
+
 export async function pingDatabase(timeoutMs = 2000): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
