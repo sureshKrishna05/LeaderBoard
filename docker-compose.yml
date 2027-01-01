@@ -122,6 +122,9 @@ services:
       NODE_OPTIONS: "--max-old-space-size=576"
       SSE_MAX_CONNECTIONS_PER_REPLICA: ${SSE_MAX_CONNECTIONS_PER_REPLICA:-300}
       SSE_MAX_CONNECTIONS_PER_IP: ${SSE_MAX_CONNECTIONS_PER_IP:-40}
+      METRICS_ENABLED: "true"
+      METRICS_HOST: "0.0.0.0"
+      METRICS_PORT: "9100"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -132,6 +135,7 @@ services:
     networks:
       - tunnel
       - backend
+      - observability
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health/ready"]
       interval: 15s
@@ -172,6 +176,9 @@ services:
       NODE_OPTIONS: "--max-old-space-size=576"
       SSE_MAX_CONNECTIONS_PER_REPLICA: ${SSE_MAX_CONNECTIONS_PER_REPLICA:-300}
       SSE_MAX_CONNECTIONS_PER_IP: ${SSE_MAX_CONNECTIONS_PER_IP:-40}
+      METRICS_ENABLED: "true"
+      METRICS_HOST: "0.0.0.0"
+      METRICS_PORT: "9100"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -182,6 +189,7 @@ services:
     networks:
       - tunnel
       - backend
+      - observability
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health/ready"]
       interval: 15s
@@ -201,7 +209,8 @@ services:
     read_only: true
     tmpfs:
       - /tmp
-    command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
+    # --metrics binds on private Docker tunnel network only (no published host port)
+    command: tunnel --no-autoupdate --metrics 0.0.0.0:2000 --config /etc/cloudflared/config.yml run
     volumes:
       - ./cloudflared/config-1.yml:/etc/cloudflared/config.yml:ro
       - ./cloudflared/credentials.json:/etc/cloudflared/credentials.json:ro
@@ -223,7 +232,7 @@ services:
     read_only: true
     tmpfs:
       - /tmp
-    command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
+    command: tunnel --no-autoupdate --metrics 0.0.0.0:2000 --config /etc/cloudflared/config.yml run
     volumes:
       - ./cloudflared/config-2.yml:/etc/cloudflared/config.yml:ro
       - ./cloudflared/credentials.json:/etc/cloudflared/credentials.json:ro
@@ -316,6 +325,91 @@ services:
     mem_limit: 256m
     logging: *default-logging
 
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.16.0
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    environment:
+      DATA_SOURCE_URI: postgres:5432/${POSTGRES_DB:-steam_score}?sslmode=disable
+      DATA_SOURCE_USER: ${POSTGRES_USER:-steam_owner}
+      DATA_SOURCE_PASS: ${POSTGRES_PASSWORD}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - backend
+      - observability
+    mem_limit: 64m
+    logging: *default-logging
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.67.0
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    environment:
+      REDIS_ADDR: redis://redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - backend
+      - observability
+    mem_limit: 64m
+    logging: *default-logging
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.51.0
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=15s
+      - --store_container_labels=false
+      - --disable_metrics=percpu,sched,tcp,udp,disk,diskIO,hugetlb,referenced_memory,cpu_topology,resctrl
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    networks:
+      - observability
+    mem_limit: 192m
+    logging: *default-logging
+
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=512MB
+      - --web.listen-address=0.0.0.0:9090
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    networks:
+      - observability
+      - tunnel
+    mem_limit: 384m
+    logging: *default-logging
+
   grafana:
     image: grafana/grafana:11.4.0
     restart: unless-stopped
@@ -336,6 +430,7 @@ services:
       - "127.0.0.1:3001:3000"
     depends_on:
       - loki
+      - prometheus
     networks:
       - observability
     mem_limit: 384m
@@ -406,4 +501,5 @@ volumes:
   redis_data:
   loki_data:
   alloy_data:
+  prometheus_data:
   grafana_data:

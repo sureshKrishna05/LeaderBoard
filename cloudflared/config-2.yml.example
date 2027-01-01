@@ -3,7 +3,7 @@
 tunnel: YOUR_TUNNEL_UUID
 credentials-file: /etc/cloudflared/credentials.json
 loglevel: info
-metrics: 127.0.0.1:2000
+metrics: 0.0.0.0:2000
 
 ingress:
   - hostname: score.yourdomain.com

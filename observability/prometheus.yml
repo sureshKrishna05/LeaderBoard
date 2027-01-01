@@ -1,0 +1,43 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    project: dit-leaderboard
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["127.0.0.1:9090"]
+
+  - job_name: steam-score-app
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["app-1:9100"]
+        labels:
+          app_instance: app-1
+      - targets: ["app-2:9100"]
+        labels:
+          app_instance: app-2
+
+  - job_name: cloudflared
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["cloudflared-1:2000"]
+        labels:
+          connector: cloudflared-1
+      - targets: ["cloudflared-2:2000"]
+        labels:
+          connector: cloudflared-2
+
+  - job_name: postgres
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+
+  - job_name: redis
+    static_configs:
+      - targets: ["redis-exporter:9121"]
+
+  - job_name: cadvisor
+    scrape_interval: 15s
+    static_configs:
+      - targets: ["cadvisor:8080"]
