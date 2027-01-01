@@ -134,9 +134,56 @@ export async function listEventsForAdmin(adminUid: string) {
     .orderBy(desc(events.createdAt));
 }
 
+// Short-TTL coalesced read caches for high-concurrency public/SSR endpoints
+const EVENT_CACHE_TTL_MS = 1000;
+const PARTICIPANTS_CACHE_TTL_MS = 2000;
+const SNAPSHOT_TTL_MS = 1500;
+
+const eventCache = new Map<
+  string,
+  { expiresAt: number; promise: Promise<MappedEvent | null> }
+>();
+const participantsCache = new Map<
+  string,
+  { expiresAt: number; promise: Promise<PublicParticipant[]> }
+>();
+const snapshotCache = new Map<
+  string,
+  { expiresAt: number; promise: Promise<MappedScore[]> }
+>();
+
+export function invalidateEventCache(eventId: string) {
+  eventCache.delete(eventId);
+}
+
+export function invalidateParticipantsCache(eventId: string) {
+  participantsCache.delete(eventId);
+}
+
 export async function getEventById(id: string): Promise<MappedEvent | null> {
-  const [row] = await db.select().from(events).where(eq(events.id, id)).limit(1);
-  return row ? mapEvent(row) : null;
+  const now = Date.now();
+  const cached = eventCache.get(id);
+  if (cached && cached.expiresAt > now) {
+    return cached.promise;
+  }
+
+  if (eventCache.size > 200) {
+    eventCache.clear();
+  }
+
+  const promise = db
+    .select()
+    .from(events)
+    .where(eq(events.id, id))
+    .limit(1)
+    .then(([row]) => (row ? mapEvent(row) : null))
+    .catch((err) => {
+      eventCache.delete(id);
+      throw err;
+    });
+
+  eventCache.set(id, { expiresAt: now + EVENT_CACHE_TTL_MS, promise });
+  return promise;
 }
 
 export async function getOwnedEventById(
@@ -171,12 +218,32 @@ export async function getEventBySharedQrToken(
 export async function listParticipantsPublic(
   eventId: string,
 ): Promise<PublicParticipant[]> {
-  const rows = await db
+  const now = Date.now();
+  const cached = participantsCache.get(eventId);
+  if (cached && cached.expiresAt > now) {
+    return cached.promise;
+  }
+
+  if (participantsCache.size > 200) {
+    participantsCache.clear();
+  }
+
+  const promise = db
     .select()
     .from(participants)
     .where(eq(participants.eventId, eventId))
-    .orderBy(asc(participants.createdAt));
-  return rows.map(mapPublicParticipant);
+    .orderBy(asc(participants.createdAt))
+    .then((rows) => rows.map(mapPublicParticipant))
+    .catch((err) => {
+      participantsCache.delete(eventId);
+      throw err;
+    });
+
+  participantsCache.set(eventId, {
+    expiresAt: now + PARTICIPANTS_CACHE_TTL_MS,
+    promise,
+  });
+  return promise;
 }
 
 export async function listParticipantsForAdmin(
@@ -265,12 +332,6 @@ export async function listScoresByParticipant(
 }
 
 // Short-TTL coalesced snapshot cache keyed by eventId + visibilityVersion (performance requirement)
-const SNAPSHOT_TTL_MS = 1500;
-const snapshotCache = new Map<
-  string,
-  { expiresAt: number; promise: Promise<MappedScore[]> }
->();
-
 export function invalidatePublicSnapshot(eventId: string) {
   for (const key of snapshotCache.keys()) {
     if (key.startsWith(`${eventId}:`)) snapshotCache.delete(key);

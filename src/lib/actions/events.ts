@@ -23,6 +23,11 @@ import {
 import { dispatchOutboxMessage } from "@/lib/outbox";
 import { generateOpaqueToken } from "@/lib/tokens";
 import { logger } from "@/lib/logger";
+import {
+  invalidateEventCache,
+  invalidateParticipantsCache,
+  invalidatePublicSnapshot,
+} from "@/lib/queries";
 
 // Safe chunk size well under PostgreSQL's 65,535 bind-parameter limit (~12 cols/row -> 2,400 params/batch)
 const BULK_INSERT_BATCH_SIZE = 200;
@@ -166,6 +171,7 @@ export async function addParticipant(eventId: string, formData: FormData) {
     tableNumber: parsed.data.table ?? null,
     locationNumber: parsed.data.location ?? null,
   });
+  invalidateParticipantsCache(owned.id);
 
   logger.info(
     {
@@ -239,6 +245,7 @@ export async function updateParticipant(
     .returning({ id: participants.id });
 
   if (!updated) return { error: "Participant not found" };
+  invalidateParticipantsCache(owned.id);
 
   return { success: true };
 }
@@ -267,6 +274,7 @@ export async function deleteParticipant(
     .returning({ id: participants.id });
 
   if (!deleted) return { error: "Participant not found" };
+  invalidateParticipantsCache(owned.id);
 
   logger.info(
     {
@@ -374,6 +382,8 @@ export async function updateLeaderboardMode(
 
   if (!outboxMsg) return { error: "Event not found or unauthorized" };
 
+  invalidateEventCache(owned.id);
+  invalidatePublicSnapshot(owned.id);
   await dispatchOutboxMessage(outboxMsg);
 
   logger.info(
@@ -489,6 +499,7 @@ export async function addParticipantsBulk(
         .values(valuesToInsert.slice(i, i + BULK_INSERT_BATCH_SIZE));
     }
   });
+  invalidateParticipantsCache(owned.id);
 
   logger.info(
     {
@@ -524,6 +535,7 @@ export async function updateEventStages(eventId: string, stages: Stage[]) {
     .returning({ id: events.id });
 
   if (!updated) return { error: "Event not found or unauthorized" };
+  invalidateEventCache(owned.id);
 
   logger.info(
     {

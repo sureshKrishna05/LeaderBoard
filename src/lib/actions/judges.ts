@@ -19,6 +19,7 @@ import {
 import { entityIdSchema } from "@/lib/schemas";
 import { generateOpaqueToken, hashToken } from "@/lib/tokens";
 import { logger, scrubErrorMessage } from "@/lib/logger";
+import { invalidateEventCache } from "@/lib/queries";
 
 const INVITE_TTL_HOURS_DEFAULT = 24;
 
@@ -304,6 +305,7 @@ export async function rotateSharedQrToken(eventId: string) {
     .returning({ id: events.id });
 
   if (!updated) return { error: "Event not found or unauthorized" };
+  invalidateEventCache(eventId);
 
   logger.info(
     { event: "event.qr_rotated", eventId, actorId: owned.uid, requestId: owned.meta?.requestId },
@@ -329,6 +331,7 @@ export async function setScoringPaused(eventId: string, paused: boolean) {
     .returning({ id: events.id });
 
   if (!updated) return { error: "Event not found or unauthorized" };
+  invalidateEventCache(eventId);
 
   logger.info(
     {

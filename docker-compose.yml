@@ -109,6 +109,7 @@ services:
       PORT: "3000"
       # Runtime uses least-privilege DML-only role (F-16)
       DATABASE_URL: postgresql://${POSTGRES_APP_USER:-steam_app}:${POSTGRES_APP_PASSWORD}@postgres:5432/${POSTGRES_DB:-steam_score}
+      PG_POOL_MAX: ${PG_POOL_MAX:-20}
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: ${NEXT_SERVER_ACTIONS_ENCRYPTION_KEY:?NEXT_SERVER_ACTIONS_ENCRYPTION_KEY is required}
@@ -163,6 +164,7 @@ services:
       APP_INSTANCE: app-2
       PORT: "3000"
       DATABASE_URL: postgresql://${POSTGRES_APP_USER:-steam_app}:${POSTGRES_APP_PASSWORD}@postgres:5432/${POSTGRES_DB:-steam_score}
+      PG_POOL_MAX: ${PG_POOL_MAX:-20}
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: ${NEXT_SERVER_ACTIONS_ENCRYPTION_KEY:?NEXT_SERVER_ACTIONS_ENCRYPTION_KEY is required}

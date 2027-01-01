@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import {
   getCoalescedPublicScoresSnapshot,
   getEventById,
+  invalidateEventCache,
+  invalidatePublicSnapshot,
   listScoresByEvent,
 } from "@/lib/queries";
 import { getSessionUid } from "@/lib/actions/auth";
@@ -293,6 +295,8 @@ export async function GET(
           if (closed) return;
 
           if (msg.payloadType === "visibility_change") {
+            invalidateEventCache(event.id);
+            invalidatePublicSnapshot(event.id);
             const nextMode = String(msg.payload.leaderboardMode || "hidden");
             currentVisibilityVersion = msg.visibilityVersion;
             if (!isOwner && !isPublicResultsVisible(nextMode)) {
