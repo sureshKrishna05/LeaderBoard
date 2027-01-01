@@ -13,6 +13,17 @@ import {
 import { updateParticipant } from "@/lib/actions/events";
 import { toast } from "sonner";
 
+interface TrackOption {
+  id: string;
+  name: string;
+}
+
+interface PanelOption {
+  id: string;
+  trackId: string;
+  name: string;
+}
+
 interface Participant {
   id: string;
   name: string;
@@ -20,11 +31,15 @@ interface Participant {
   type?: string;
   members?: string[];
   projectCategory?: string;
+  trackId?: string | null;
+  panelId?: string | null;
 }
 
 interface EditParticipantDialogProps {
   eventId: string;
   participant: Participant;
+  tracks?: TrackOption[];
+  panels?: PanelOption[];
   open: boolean;
   onClose: () => void;
   onSaved: (updated: Participant) => void;
@@ -33,6 +48,8 @@ interface EditParticipantDialogProps {
 export function EditParticipantDialog({
   eventId,
   participant,
+  tracks = [],
+  panels = [],
   open,
   onClose,
   onSaved,
@@ -40,6 +57,8 @@ export function EditParticipantDialog({
   const [name, setName] = useState(participant.name);
   const [projectTitle, setProjectTitle] = useState(participant.projectTitle || "");
   const [projectCategory, setProjectCategory] = useState(participant.projectCategory || "");
+  const [trackId, setTrackId] = useState<string>(participant.trackId || "");
+  const [panelId, setPanelId] = useState<string>(participant.panelId || "");
   const [isTeam, setIsTeam] = useState(participant.type === "team");
   const [members, setMembers] = useState<string[]>(
     participant.members && participant.members.length > 0
@@ -81,6 +100,9 @@ export function EditParticipantDialog({
       type: isTeam ? "team" : "individual",
       members: cleanMembers,
       projectCategory: projectCategory.trim(),
+      ...(tracks.length > 0
+        ? { trackId: trackId || null, panelId: panelId || null }
+        : {}),
     });
 
     setSaving(false);
@@ -98,6 +120,9 @@ export function EditParticipantDialog({
       type: isTeam ? "team" : "individual",
       members: cleanMembers,
       projectCategory: projectCategory.trim(),
+      ...(tracks.length > 0
+        ? { trackId: trackId || null, panelId: panelId || null }
+        : {}),
     });
     onClose();
   }
@@ -186,6 +211,47 @@ export function EditParticipantDialog({
             <Label className="text-xs">Project Category</Label>
             <Input value={projectCategory} onChange={(e) => setProjectCategory(e.target.value)} className="h-10" />
           </div>
+
+          {tracks.length > 0 && (
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1.5">
+                <Label className="text-xs">Track</Label>
+                <select
+                  value={trackId}
+                  onChange={(e) => {
+                    setTrackId(e.target.value);
+                    setPanelId("");
+                  }}
+                  className="w-full h-10 rounded-md border bg-background px-2 text-xs"
+                >
+                  <option value="">Unassigned</option>
+                  {tracks.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">Panel</Label>
+                <select
+                  value={panelId}
+                  onChange={(e) => setPanelId(e.target.value)}
+                  disabled={!trackId}
+                  className="w-full h-10 rounded-md border bg-background px-2 text-xs disabled:opacity-50"
+                >
+                  <option value="">Unassigned</option>
+                  {panels
+                    .filter((p) => p.trackId === trackId)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                </select>
+              </div>
+            </div>
+          )}
 
 
 

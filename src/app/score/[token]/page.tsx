@@ -2,6 +2,8 @@ import Link from "next/link";
 import {
   getEventById,
   getEventBySharedQrToken,
+  getJudgeAssignedPanels,
+  listPanelsByEvent,
   listParticipantsPublic,
   listScoresByJudge,
 } from "@/lib/queries";
@@ -59,30 +61,58 @@ export default async function ScorePage({ params }: Props) {
       );
     }
 
-    const [participants, myScores] = await Promise.all([
+    const [allParticipants, myScores, assignedPanels, eventPanels] = await Promise.all([
       listParticipantsPublic(event.id),
       listScoresByJudge(event.id, verified.judgeId),
+      getJudgeAssignedPanels(event.id, verified.judgeId),
+      listPanelsByEvent(event.id),
     ]);
 
+    const hasEventPanels = eventPanels.length > 0;
+    const assignedPanelIdSet = new Set(assignedPanels.map((p) => p.panelId));
+    const awaitingPanelAssignment = hasEventPanels && assignedPanels.length === 0;
+
+    const participants = awaitingPanelAssignment
+      ? []
+      : assignedPanels.length > 0
+        ? allParticipants.filter((p) => p.panelId !== null && assignedPanelIdSet.has(p.panelId))
+        : allParticipants;
+
     const scoredParticipantIds = new Set(myScores.map((s) => s.participantId));
+    const scoredInViewCount = participants.filter((p) => scoredParticipantIds.has(p.id)).length;
     const noShowIds = new Set(
       myScores.filter((s) => s.noShow).map((s) => s.participantId),
     );
+    const panelNameMap = new Map(assignedPanels.map((p) => [p.panelId, `${p.trackName} · ${p.panelName}`]));
 
     return (
       <div className="min-h-dvh bg-background p-5 max-w-2xl mx-auto space-y-6">
         <header className="flex flex-wrap items-center justify-between gap-2 border-b pb-4">
-          <div>
+          <div className="space-y-1">
             <h1 className="text-xl font-bold">{event.name}</h1>
             <p className="text-xs text-muted-foreground">
               Signed in as <strong>{verified.displayName}</strong>
               {event.scoringPaused ? " · Scoring Paused" : ""}
             </p>
+            {assignedPanels.length > 0 && (
+              <div className="flex flex-wrap gap-1 pt-0.5">
+                {assignedPanels.map((ap) => (
+                  <span
+                    key={ap.panelId}
+                    className="text-[11px] font-medium bg-primary/10 text-primary px-2 py-0.5 rounded-full"
+                  >
+                    {ap.trackName} · {ap.panelName}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-xs bg-muted px-2.5 py-1 rounded-full">
-              {scoredParticipantIds.size}/{participants.length} scored
-            </span>
+            {!awaitingPanelAssignment && (
+              <span className="text-xs bg-muted px-2.5 py-1 rounded-full tabular-nums">
+                {scoredInViewCount}/{participants.length} scored
+              </span>
+            )}
             <JudgeSignOutButton eventId={event.id} />
           </div>
         </header>
@@ -93,10 +123,20 @@ export default async function ScorePage({ params }: Props) {
           </div>
         )}
 
+        {awaitingPanelAssignment ? (
+          <div className="border rounded-2xl p-6 text-center bg-card space-y-2">
+            <h2 className="font-semibold">Waiting for Panel Assignment</h2>
+            <p className="text-sm text-muted-foreground">
+              The organizer has not assigned you to a track/panel yet. Please refresh this page
+              once assigned.
+            </p>
+          </div>
+        ) : (
         <div className="space-y-3">
           {participants.map((p) => {
             const isScored = scoredParticipantIds.has(p.id);
             const isNoShow = noShowIds.has(p.id);
+            const panelBadge = p.panelId ? panelNameMap.get(p.panelId) : undefined;
             return (
               <Link
                 key={p.id}
@@ -104,7 +144,7 @@ export default async function ScorePage({ params }: Props) {
                 className="block border rounded-xl p-4 bg-card hover:border-primary/50 transition-colors"
               >
                 <div className="flex items-center justify-between gap-3">
-                  <div>
+                  <div className="min-w-0">
                     <div className="font-semibold">
                       {p.registrationNumber ? `${p.registrationNumber} · ` : ""}
                       {p.name}
@@ -114,9 +154,12 @@ export default async function ScorePage({ params }: Props) {
                         {p.projectTitle}
                       </div>
                     )}
+                    {panelBadge && assignedPanels.length > 1 && (
+                      <div className="text-[11px] text-primary/80 mt-1">{panelBadge}</div>
+                    )}
                   </div>
                   <span
-                    className={`text-xs font-medium px-2 py-0.5 rounded-full ${
+                    className={`text-xs font-medium px-2 py-0.5 rounded-full shrink-0 ${
                       isNoShow
                         ? "bg-orange-100 text-orange-700"
                         : isScored
@@ -132,10 +175,13 @@ export default async function ScorePage({ params }: Props) {
           })}
           {participants.length === 0 && (
             <p className="text-sm text-muted-foreground text-center py-10">
-              No participants have been added yet.
+              {assignedPanels.length > 0
+                ? "No participants are assigned to your panel yet."
+                : "No participants have been added yet."}
             </p>
           )}
         </div>
+        )}
       </div>
     );
   }

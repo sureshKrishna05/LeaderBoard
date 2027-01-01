@@ -5,6 +5,8 @@ import { nanoid } from "nanoid";
 import { db } from "@/db";
 import {
   events,
+  judgePanelAssignments,
+  panels,
   participants,
   scoreOperations,
   scoreOutbox,
@@ -256,7 +258,11 @@ async function executeJudgeScoreMutation(params: {
       }
 
       const [participantRow] = await tx
-        .select({ id: participants.id })
+        .select({
+          id: participants.id,
+          trackId: participants.trackId,
+          panelId: participants.panelId,
+        })
         .from(participants)
         .where(
           and(
@@ -269,6 +275,45 @@ async function executeJudgeScoreMutation(params: {
       if (!participantRow) {
         return {
           response: { error: "Participant not found in this event.", code: "INVALID" as const },
+          outboxMsg: null,
+        };
+      }
+
+      // Admin-assigned panel access guard (locked to currently assigned panels)
+      const [assignedRows, eventPanelCheck] = await Promise.all([
+        tx
+          .select({ panelId: judgePanelAssignments.panelId })
+          .from(judgePanelAssignments)
+          .where(
+            and(
+              eq(judgePanelAssignments.eventId, params.eventId),
+              eq(judgePanelAssignments.judgeId, judge.judgeId),
+            ),
+          ),
+        tx
+          .select({ id: panels.id })
+          .from(panels)
+          .where(eq(panels.eventId, params.eventId))
+          .limit(1),
+      ]);
+
+      if (assignedRows.length > 0) {
+        const allowedPanelIds = new Set(assignedRows.map((r) => r.panelId));
+        if (!participantRow.panelId || !allowedPanelIds.has(participantRow.panelId)) {
+          return {
+            response: {
+              error: "This participant is not in your currently assigned panel.",
+              code: "UNAUTHORIZED" as const,
+            },
+            outboxMsg: null,
+          };
+        }
+      } else if (eventPanelCheck.length > 0) {
+        return {
+          response: {
+            error: "You have not been assigned to a panel yet. Please contact the organizer.",
+            code: "UNAUTHORIZED" as const,
+          },
           outboxMsg: null,
         };
       }

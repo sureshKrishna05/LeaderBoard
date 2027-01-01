@@ -1,6 +1,12 @@
-import { getEventById, listParticipantsPublic } from "@/lib/queries";
+import {
+  getEventById,
+  listPanelsByEvent,
+  listParticipantsPublic,
+  listTracksByEvent,
+} from "@/lib/queries";
 import { getSessionUid } from "@/lib/actions/auth";
 import { canViewResults } from "@/lib/visibility";
+import { entityIdSchema } from "@/lib/schemas";
 import { notFound } from "next/navigation";
 import { LeaderboardView } from "./leaderboard-view";
 
@@ -8,10 +14,12 @@ export const dynamic = "force-dynamic";
 
 interface Props {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ track?: string; panel?: string }>;
 }
 
-export default async function LeaderboardPage({ params }: Props) {
+export default async function LeaderboardPage({ params, searchParams }: Props) {
   const { id } = await params;
+  const sp = await searchParams;
   const [event, sessionUid] = await Promise.all([
     getEventById(id),
     getSessionUid(),
@@ -41,7 +49,26 @@ export default async function LeaderboardPage({ params }: Props) {
     );
   }
 
-  const participantList = await listParticipantsPublic(id);
+  const [participantList, tracks, panels] = await Promise.all([
+    listParticipantsPublic(id),
+    listTracksByEvent(id),
+    listPanelsByEvent(id),
+  ]);
+
+  const rawTrack = typeof sp.track === "string" && entityIdSchema.safeParse(sp.track).success
+    ? sp.track
+    : null;
+  const rawPanel = typeof sp.panel === "string" && entityIdSchema.safeParse(sp.panel).success
+    ? sp.panel
+    : null;
+
+  const validPanel = rawPanel ? panels.find((p) => p.id === rawPanel) ?? null : null;
+  const initialTrackId = validPanel
+    ? validPanel.trackId
+    : rawTrack && tracks.some((t) => t.id === rawTrack)
+      ? rawTrack
+      : null;
+  const initialPanelId = validPanel ? validPanel.id : null;
 
   const participants = Object.fromEntries(
     participantList.map((p) => [
@@ -55,6 +82,8 @@ export default async function LeaderboardPage({ params }: Props) {
         type: p.type,
         members: p.members,
         registrationNumber: p.registrationNumber || undefined,
+        trackId: p.trackId ?? null,
+        panelId: p.panelId ?? null,
       },
     ]),
   );
@@ -66,6 +95,10 @@ export default async function LeaderboardPage({ params }: Props) {
       leaderboardMode={event.leaderboardMode}
       participants={participants}
       stages={event.stages || []}
+      tracks={tracks}
+      panels={panels}
+      initialTrackId={initialTrackId}
+      initialPanelId={initialPanelId}
     />
   );
 }

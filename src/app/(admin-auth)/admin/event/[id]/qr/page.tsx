@@ -4,7 +4,12 @@ import { AppHeader } from "@/components/app-header";
 import { Button } from "@/components/ui/button";
 import { getSessionUid } from "@/lib/actions/auth";
 import { listEventJudges } from "@/lib/actions/judges";
-import { getOwnedEventById, listScoresByEvent } from "@/lib/queries";
+import {
+  getEventPanelProgress,
+  getOwnedEventById,
+  listPanelsByEvent,
+  listTracksByEvent,
+} from "@/lib/queries";
 import { JudgesManager } from "../judges/judges-manager";
 
 export const dynamic = "force-dynamic";
@@ -21,17 +26,12 @@ export default async function QRPage({ params }: Props) {
   const event = await getOwnedEventById(id, uid);
   if (!event) notFound();
 
-  const [judgesResult, scores] = await Promise.all([
+  const [judgesResult, tracks, panels, progress] = await Promise.all([
     listEventJudges(id),
-    listScoresByEvent(id, false),
+    listTracksByEvent(id),
+    listPanelsByEvent(id),
+    getEventPanelProgress(id),
   ]);
-
-  const scoreCounts: Record<string, number> = {};
-  for (const s of scores) {
-    if (s.judgeId) {
-      scoreCounts[s.judgeId] = (scoreCounts[s.judgeId] || 0) + 1;
-    }
-  }
 
   return (
     <div className="min-h-dvh bg-background flex flex-col">
@@ -43,29 +43,23 @@ export default async function QRPage({ params }: Props) {
         rightAction={
           <Link href={`/admin/event/${event.id}/judges`}>
             <Button variant="ghost" size="sm" className="cursor-pointer">
-              Judges
+              Live Board
             </Button>
           </Link>
         }
       />
-      <div className="flex-1 p-5 max-w-4xl mx-auto w-full space-y-4">
+      <div className="flex-1 p-5 max-w-6xl mx-auto w-full space-y-4">
         <p className="text-sm text-muted-foreground">
           Single-use invites and the rotating shared enrollment QR link remain available here as
-          optional backups alongside multi-device jury accounts. You can also manage everything
-          from the{" "}
-          <Link
-            href={`/admin/event/${event.id}/judges`}
-            className="text-primary underline underline-offset-2"
-          >
-            Judges page
-          </Link>
-          .
+          optional backups alongside multi-device jury accounts.
         </p>
         <JudgesManager
           eventId={event.id}
           stages={event.stages}
+          tracks={tracks}
+          panels={panels}
           initialJudges={judgesResult.judges || []}
-          scoreCounts={scoreCounts}
+          progress={progress}
           defaultBackupOpen
         />
       </div>

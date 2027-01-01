@@ -1,0 +1,851 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  CheckSquare,
+  Copy,
+  ExternalLink,
+  Layers,
+  Plus,
+  Search,
+  Shuffle,
+  Square,
+  Trash2,
+  Users,
+} from "lucide-react";
+import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  autoDistributeTrackParticipants,
+  bulkAssignParticipants,
+  createPanel,
+  createTrack,
+  deletePanel,
+  deleteTrack,
+  updatePanel,
+  updateTrack,
+} from "@/lib/actions/tracks";
+import type { MappedPanel, MappedTrack, PublicParticipant } from "@/lib/queries";
+
+export function TracksManager({
+  eventId,
+  initialTracks,
+  initialPanels,
+  initialParticipants,
+}: {
+  eventId: string;
+  initialTracks: MappedTrack[];
+  initialPanels: MappedPanel[];
+  initialParticipants: PublicParticipant[];
+}) {
+  const router = useRouter();
+  const [tracks, setTracks] = useState<MappedTrack[]>(initialTracks);
+  const [panels, setPanels] = useState<MappedPanel[]>(initialPanels);
+  const [participants, setParticipants] = useState<PublicParticipant[]>(initialParticipants);
+  const [busy, setBusy] = useState(false);
+
+  // Create track form
+  const [newTrackName, setNewTrackName] = useState("");
+  // Create panel form keyed by trackId
+  const [newPanelNameByTrack, setNewPanelNameByTrack] = useState<Record<string, string>>({});
+  const [newPanelCapByTrack, setNewPanelCapByTrack] = useState<Record<string, string>>({});
+  // Inline rename states
+  const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
+  const [editingTrackName, setEditingTrackName] = useState("");
+  const [editingPanelId, setEditingPanelId] = useState<string | null>(null);
+  const [editingPanelName, setEditingPanelName] = useState("");
+  const [editingPanelCap, setEditingPanelCap] = useState("");
+
+  // Participant assignment workbench
+  const [search, setSearch] = useState("");
+  const [filterTrack, setFilterTrack] = useState<string>("all"); // all | unassigned | trackId
+  const [filterPanel, setFilterPanel] = useState<string>("all"); // all | unassigned | panelId
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [targetTrackId, setTargetTrackId] = useState<string>("");
+  const [targetPanelId, setTargetPanelId] = useState<string>("");
+
+  const trackById = useMemo(() => new Map(tracks.map((t) => [t.id, t])), [tracks]);
+  const panelById = useMemo(() => new Map(panels.map((p) => [p.id, p])), [panels]);
+
+  const panelsByTrack = useMemo(() => {
+    const map = new Map<string, MappedPanel[]>();
+    for (const t of tracks) map.set(t.id, []);
+    for (const p of panels) {
+      const list = map.get(p.trackId) || [];
+      list.push(p);
+      map.set(p.trackId, list);
+    }
+    return map;
+  }, [tracks, panels]);
+
+  const countsByPanel = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of participants) {
+      if (p.panelId) map.set(p.panelId, (map.get(p.panelId) || 0) + 1);
+    }
+    return map;
+  }, [participants]);
+
+  const countsByTrack = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of participants) {
+      if (p.trackId) map.set(p.trackId, (map.get(p.trackId) || 0) + 1);
+    }
+    return map;
+  }, [participants]);
+
+  const unassignedCount = useMemo(
+    () => participants.filter((p) => !p.panelId).length,
+    [participants],
+  );
+
+  const filteredParticipants = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return participants.filter((p) => {
+      if (filterTrack === "unassigned" && p.trackId !== null) return false;
+      if (filterTrack !== "all" && filterTrack !== "unassigned" && p.trackId !== filterTrack)
+        return false;
+      if (filterPanel === "unassigned" && p.panelId !== null) return false;
+      if (filterPanel !== "all" && filterPanel !== "unassigned" && p.panelId !== filterPanel)
+        return false;
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        (p.projectTitle || "").toLowerCase().includes(q) ||
+        (p.registrationNumber || "").toLowerCase().includes(q)
+      );
+    });
+  }, [participants, search, filterTrack, filterPanel]);
+
+  const availableTargetPanels = useMemo(
+    () => (targetTrackId ? panelsByTrack.get(targetTrackId) || [] : []),
+    [targetTrackId, panelsByTrack],
+  );
+
+  function copyUrl(path: string, label: string) {
+    const full = `${window.location.origin}${path}`;
+    navigator.clipboard.writeText(full);
+    toast.success(`${label} link copied`);
+  }
+
+  async function handleCreateTrack(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newTrackName.trim()) return;
+    setBusy(true);
+    const res = await createTrack({ eventId, name: newTrackName.trim() });
+    setBusy(false);
+    if (res.error || !res.track) {
+      toast.error(res.error || "Could not create track");
+      return;
+    }
+    setTracks((prev) => [...prev, res.track!]);
+    setNewTrackName("");
+    toast.success(`Track "${res.track.name}" created`);
+    router.refresh();
+  }
+
+  async function handleSaveTrackName(trackId: string) {
+    if (!editingTrackName.trim()) return;
+    setBusy(true);
+    const res = await updateTrack({ eventId, trackId, name: editingTrackName.trim() });
+    setBusy(false);
+    if (res.error || !res.track) {
+      toast.error(res.error || "Could not update track");
+      return;
+    }
+    setTracks((prev) => prev.map((t) => (t.id === trackId ? res.track! : t)));
+    setEditingTrackId(null);
+    toast.success("Track updated");
+    router.refresh();
+  }
+
+  async function handleDeleteTrack(track: MappedTrack) {
+    setBusy(true);
+    const res = await deleteTrack(eventId, track.id);
+    setBusy(false);
+    if (res.error) {
+      toast.error(res.error);
+      return;
+    }
+    const removedPanelIds = new Set(panels.filter((p) => p.trackId === track.id).map((p) => p.id));
+    setTracks((prev) => prev.filter((t) => t.id !== track.id));
+    setPanels((prev) => prev.filter((p) => p.trackId !== track.id));
+    setParticipants((prev) =>
+      prev.map((p) =>
+        p.trackId === track.id || (p.panelId && removedPanelIds.has(p.panelId))
+          ? { ...p, trackId: null, panelId: null }
+          : p,
+      ),
+    );
+    toast.success(`Track "${track.name}" removed (students kept unassigned)`);
+    router.refresh();
+  }
+
+  async function handleCreatePanel(trackId: string) {
+    const name = (newPanelNameByTrack[trackId] || "").trim();
+    if (!name) return;
+    const rawCap = (newPanelCapByTrack[trackId] || "").trim();
+    const maxCapacity = rawCap ? Number(rawCap) : null;
+    if (maxCapacity !== null && (!Number.isInteger(maxCapacity) || maxCapacity < 1)) {
+      toast.error("Capacity must be a positive whole number");
+      return;
+    }
+
+    setBusy(true);
+    const res = await createPanel({ eventId, trackId, name, maxCapacity });
+    setBusy(false);
+    if (res.error || !res.panel) {
+      toast.error(res.error || "Could not create panel");
+      return;
+    }
+    setPanels((prev) => [...prev, res.panel!]);
+    setNewPanelNameByTrack((prev) => ({ ...prev, [trackId]: "" }));
+    setNewPanelCapByTrack((prev) => ({ ...prev, [trackId]: "" }));
+    toast.success(`Panel "${res.panel.name}" created`);
+    router.refresh();
+  }
+
+  async function handleSavePanel(panelId: string) {
+    const name = editingPanelName.trim();
+    if (!name) return;
+    const rawCap = editingPanelCap.trim();
+    const maxCapacity = rawCap ? Number(rawCap) : null;
+    if (maxCapacity !== null && (!Number.isInteger(maxCapacity) || maxCapacity < 1)) {
+      toast.error("Capacity must be a positive whole number");
+      return;
+    }
+
+    setBusy(true);
+    const res = await updatePanel({ eventId, panelId, name, maxCapacity });
+    setBusy(false);
+    if (res.error || !res.panel) {
+      toast.error(res.error || "Could not update panel");
+      return;
+    }
+    setPanels((prev) => prev.map((p) => (p.id === panelId ? res.panel! : p)));
+    setEditingPanelId(null);
+    toast.success("Panel updated");
+    router.refresh();
+  }
+
+  async function handleDeletePanel(panel: MappedPanel) {
+    setBusy(true);
+    const res = await deletePanel(eventId, panel.id);
+    setBusy(false);
+    if (res.error) {
+      toast.error(res.error);
+      return;
+    }
+    setPanels((prev) => prev.filter((p) => p.id !== panel.id));
+    setParticipants((prev) =>
+      prev.map((p) => (p.panelId === panel.id ? { ...p, panelId: null } : p)),
+    );
+    toast.success(`Panel "${panel.name}" removed (students kept in track)`);
+    router.refresh();
+  }
+
+  async function handleAutoDistribute(trackId: string, includeAll: boolean) {
+    setBusy(true);
+    const res = await autoDistributeTrackParticipants(eventId, trackId, includeAll);
+    setBusy(false);
+    if (res.error) {
+      toast.error(res.error);
+      return;
+    }
+    const msg = `Distributed ${res.assignedCount} team(s)` +
+      (res.skippedCapacity ? ` (${res.skippedCapacity} skipped due to capacity)` : "");
+    toast.success(msg);
+    router.refresh();
+    window.location.reload();
+  }
+
+  function toggleSelect(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleSelectAllFiltered() {
+    const allSelected =
+      filteredParticipants.length > 0 &&
+      filteredParticipants.every((p) => selectedIds.has(p.id));
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allSelected) {
+        for (const p of filteredParticipants) next.delete(p.id);
+      } else {
+        for (const p of filteredParticipants) next.add(p.id);
+      }
+      return next;
+    });
+  }
+
+  async function handleBulkAssign(trackId: string | null, panelId: string | null) {
+    if (selectedIds.size === 0) return;
+    setBusy(true);
+    const ids = Array.from(selectedIds);
+    const res = await bulkAssignParticipants({
+      eventId,
+      participantIds: ids,
+      trackId,
+      panelId,
+    });
+    setBusy(false);
+    if (res.error) {
+      toast.error(res.error);
+      return;
+    }
+    const idSet = new Set(ids);
+    setParticipants((prev) =>
+      prev.map((p) => (idSet.has(p.id) ? { ...p, trackId, panelId } : p)),
+    );
+    setSelectedIds(new Set());
+    toast.success(`Updated ${res.updatedCount} student(s)`);
+    router.refresh();
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Top summary bar + overall leaderboard link */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-card border rounded-xl p-4">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+          <div className="flex items-center gap-1.5">
+            <Layers className="w-4 h-4 text-primary" />
+            <span className="font-semibold tabular-nums">{tracks.length}</span>
+            <span className="text-muted-foreground">tracks</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="font-semibold tabular-nums">{panels.length}</span>
+            <span className="text-muted-foreground">panels</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Users className="w-4 h-4 text-muted-foreground" />
+            <span className="font-semibold tabular-nums">{participants.length}</span>
+            <span className="text-muted-foreground">students/teams</span>
+            {unassignedCount > 0 && (
+              <Badge variant="secondary" className="text-[10px]">
+                {unassignedCount} unassigned
+              </Badge>
+            )}
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => copyUrl(`/event/${eventId}/leaderboard`, "Overall Leaderboard")}
+          >
+            <Copy className="w-3.5 h-3.5 mr-1.5" />
+            Copy Overall Link
+          </Button>
+          <Link href={`/event/${eventId}/leaderboard`} target="_blank">
+            <Button size="sm" variant="outline">
+              Overall Leaderboard
+              <ExternalLink className="w-3.5 h-3.5 ml-1.5" />
+            </Button>
+          </Link>
+        </div>
+      </div>
+
+      {/* Create track */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Plus className="w-4 h-4" />
+            Create Track
+          </CardTitle>
+          <CardDescription>
+            Add as many tracks as needed (Track A, Track B, … Track N). Each track can contain any
+            number of panels.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleCreateTrack} className="flex flex-wrap gap-2 items-end">
+            <div className="flex-1 min-w-[220px] space-y-1.5">
+              <Label htmlFor="new-track-name" className="text-xs">
+                Track Name
+              </Label>
+              <Input
+                id="new-track-name"
+                placeholder="e.g. Track A — AI & Software"
+                value={newTrackName}
+                onChange={(e) => setNewTrackName(e.target.value)}
+                maxLength={120}
+                required
+              />
+            </div>
+            <Button type="submit" disabled={busy || !newTrackName.trim()}>
+              <Plus className="w-4 h-4 mr-1.5" />
+              Add Track
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+
+      {/* Tracks & Panels cards */}
+      {tracks.length === 0 ? (
+        <Card>
+          <CardContent className="py-10 text-center text-sm text-muted-foreground">
+            No tracks configured yet. Create Track A above to start organizing panels.
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="space-y-4">
+          {tracks.map((track) => {
+            const tPanels = panelsByTrack.get(track.id) || [];
+            const tCount = countsByTrack.get(track.id) || 0;
+            const trackLbPath = `/event/${eventId}/leaderboard?track=${encodeURIComponent(track.id)}`;
+
+            return (
+              <Card key={track.id}>
+                <CardHeader className="border-b pb-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {editingTrackId === track.id ? (
+                        <div className="flex items-center gap-1.5">
+                          <Input
+                            value={editingTrackName}
+                            onChange={(e) => setEditingTrackName(e.target.value)}
+                            className="h-8 w-56"
+                            maxLength={120}
+                          />
+                          <Button
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => handleSaveTrackName(track.id)}
+                          >
+                            Save
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setEditingTrackId(null)}
+                          >
+                            Cancel
+                          </Button>
+                        </div>
+                      ) : (
+                        <>
+                          <CardTitle>{track.name}</CardTitle>
+                          <Badge variant="outline" className="tabular-nums text-[10px]">
+                            {tPanels.length} {tPanels.length === 1 ? "panel" : "panels"}
+                          </Badge>
+                          <Badge variant="secondary" className="tabular-nums text-[10px]">
+                            {tCount} {tCount === 1 ? "team" : "teams"}
+                          </Badge>
+                        </>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => copyUrl(trackLbPath, `${track.name} Leaderboard`)}
+                      >
+                        <Copy className="w-3.5 h-3.5 mr-1" />
+                        Link
+                      </Button>
+                      <Link href={trackLbPath} target="_blank">
+                        <Button size="sm" variant="outline">
+                          Track Leaderboard
+                          <ExternalLink className="w-3.5 h-3.5 ml-1" />
+                        </Button>
+                      </Link>
+                      {tPanels.length > 0 && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() => handleAutoDistribute(track.id, false)}
+                          title="Evenly distribute unassigned students in this track across its panels"
+                        >
+                          <Shuffle className="w-3.5 h-3.5 mr-1" />
+                          Auto-Distribute
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setEditingTrackId(track.id);
+                          setEditingTrackName(track.name);
+                        }}
+                      >
+                        Rename
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-destructive"
+                        disabled={busy}
+                        onClick={() => handleDeleteTrack(track)}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                </CardHeader>
+
+                <CardContent className="space-y-4 pt-4">
+                  {/* Panels grid */}
+                  {tPanels.length > 0 && (
+                    <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {tPanels.map((panel) => {
+                        const count = countsByPanel.get(panel.id) || 0;
+                        const overCap = panel.maxCapacity !== null && count > panel.maxCapacity;
+                        const panelLbPath = `/event/${eventId}/leaderboard?track=${encodeURIComponent(track.id)}&panel=${encodeURIComponent(panel.id)}`;
+
+                        return (
+                          <div
+                            key={panel.id}
+                            className="border rounded-xl p-3.5 bg-muted/20 space-y-2.5"
+                          >
+                            {editingPanelId === panel.id ? (
+                              <div className="space-y-2">
+                                <Input
+                                  value={editingPanelName}
+                                  onChange={(e) => setEditingPanelName(e.target.value)}
+                                  placeholder="Panel name"
+                                  className="h-8 text-sm"
+                                />
+                                <Input
+                                  value={editingPanelCap}
+                                  onChange={(e) => setEditingPanelCap(e.target.value)}
+                                  placeholder="Max teams (optional)"
+                                  type="number"
+                                  min={1}
+                                  className="h-8 text-sm"
+                                />
+                                <div className="flex gap-1.5">
+                                  <Button
+                                    size="sm"
+                                    disabled={busy}
+                                    onClick={() => handleSavePanel(panel.id)}
+                                  >
+                                    Save
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => setEditingPanelId(null)}
+                                  >
+                                    Cancel
+                                  </Button>
+                                </div>
+                              </div>
+                            ) : (
+                              <>
+                                <div className="flex items-start justify-between gap-2">
+                                  <div>
+                                    <p className="font-semibold text-sm">{panel.name}</p>
+                                    <p
+                                      className={`text-xs tabular-nums ${
+                                        overCap
+                                          ? "text-destructive font-medium"
+                                          : "text-muted-foreground"
+                                      }`}
+                                    >
+                                      {panel.maxCapacity !== null
+                                        ? `${count} / ${panel.maxCapacity} teams`
+                                        : `${count} ${count === 1 ? "team" : "teams"} (no cap)`}
+                                    </p>
+                                  </div>
+                                  <Button
+                                    size="icon-sm"
+                                    variant="ghost"
+                                    className="text-destructive"
+                                    disabled={busy}
+                                    onClick={() => handleDeletePanel(panel)}
+                                    aria-label={`Delete ${panel.name}`}
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </Button>
+                                </div>
+
+                                <div className="flex flex-wrap gap-1.5">
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() =>
+                                      copyUrl(panelLbPath, `${track.name} · ${panel.name} Leaderboard`)
+                                    }
+                                  >
+                                    <Copy className="w-3 h-3 mr-1" />
+                                    Link
+                                  </Button>
+                                  <Link href={panelLbPath} target="_blank">
+                                    <Button size="sm" variant="outline">
+                                      Leaderboard
+                                      <ExternalLink className="w-3 h-3 ml-1" />
+                                    </Button>
+                                  </Link>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => {
+                                      setEditingPanelId(panel.id);
+                                      setEditingPanelName(panel.name);
+                                      setEditingPanelCap(
+                                        panel.maxCapacity !== null ? String(panel.maxCapacity) : "",
+                                      );
+                                    }}
+                                  >
+                                    Edit
+                                  </Button>
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Add panel inside track */}
+                  <div className="flex flex-wrap gap-2 items-end pt-2 border-t">
+                    <div className="flex-1 min-w-[180px] space-y-1">
+                      <Label className="text-[11px] text-muted-foreground">Add Panel</Label>
+                      <Input
+                        placeholder="e.g. Panel 1"
+                        value={newPanelNameByTrack[track.id] || ""}
+                        onChange={(e) =>
+                          setNewPanelNameByTrack((prev) => ({
+                            ...prev,
+                            [track.id]: e.target.value,
+                          }))
+                        }
+                        className="h-9 text-sm"
+                        maxLength={120}
+                      />
+                    </div>
+                    <div className="w-36 space-y-1">
+                      <Label className="text-[11px] text-muted-foreground">Max Teams (opt.)</Label>
+                      <Input
+                        type="number"
+                        min={1}
+                        placeholder="No limit"
+                        value={newPanelCapByTrack[track.id] || ""}
+                        onChange={(e) =>
+                          setNewPanelCapByTrack((prev) => ({
+                            ...prev,
+                            [track.id]: e.target.value,
+                          }))
+                        }
+                        className="h-9 text-sm"
+                      />
+                    </div>
+                    <Button
+                      size="sm"
+                      disabled={busy || !(newPanelNameByTrack[track.id] || "").trim()}
+                      onClick={() => handleCreatePanel(track.id)}
+                    >
+                      <Plus className="w-3.5 h-3.5 mr-1" />
+                      Add Panel
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Bulk student/team assignment */}
+      {tracks.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Assign Students / Teams to Tracks &amp; Panels</CardTitle>
+            <CardDescription>
+              Select one or many teams to move them into a track and panel in one click.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {/* Filters */}
+            <div className="flex flex-wrap gap-2 items-center">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+                <Input
+                  placeholder="Search team name, project, or ID..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="pl-8 h-9 text-sm"
+                />
+              </div>
+              <select
+                value={filterTrack}
+                onChange={(e) => {
+                  setFilterTrack(e.target.value);
+                  setFilterPanel("all");
+                }}
+                className="h-9 rounded-md border bg-background px-2.5 text-xs"
+              >
+                <option value="all">All Tracks</option>
+                <option value="unassigned">Unassigned Track</option>
+                {tracks.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={filterPanel}
+                onChange={(e) => setFilterPanel(e.target.value)}
+                className="h-9 rounded-md border bg-background px-2.5 text-xs"
+              >
+                <option value="all">All Panels</option>
+                <option value="unassigned">Unassigned Panel</option>
+                {panels
+                  .filter(
+                    (p) =>
+                      filterTrack === "all" ||
+                      filterTrack === "unassigned" ||
+                      p.trackId === filterTrack,
+                  )
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {trackById.get(p.trackId)?.name} · {p.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            {/* Bulk action toolbar */}
+            <div className="flex flex-wrap items-center gap-2 p-3 rounded-lg bg-muted/40 border">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={toggleSelectAllFiltered}
+              >
+                {filteredParticipants.length > 0 &&
+                filteredParticipants.every((p) => selectedIds.has(p.id)) ? (
+                  <CheckSquare className="w-3.5 h-3.5 mr-1.5" />
+                ) : (
+                  <Square className="w-3.5 h-3.5 mr-1.5" />
+                )}
+                {selectedIds.size} selected
+              </Button>
+
+              <select
+                value={targetTrackId}
+                onChange={(e) => {
+                  setTargetTrackId(e.target.value);
+                  setTargetPanelId("");
+                }}
+                className="h-8 rounded-md border bg-background px-2 text-xs"
+              >
+                <option value="">Select Track…</option>
+                {tracks.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={targetPanelId}
+                onChange={(e) => setTargetPanelId(e.target.value)}
+                disabled={!targetTrackId}
+                className="h-8 rounded-md border bg-background px-2 text-xs disabled:opacity-50"
+              >
+                <option value="">No specific panel (track only)</option>
+                {availableTargetPanels.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({countsByPanel.get(p.id) || 0}
+                    {p.maxCapacity !== null ? `/${p.maxCapacity}` : ""})
+                  </option>
+                ))}
+              </select>
+
+              <Button
+                size="sm"
+                disabled={busy || selectedIds.size === 0 || !targetTrackId}
+                onClick={() => handleBulkAssign(targetTrackId, targetPanelId || null)}
+              >
+                Move Selected
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy || selectedIds.size === 0}
+                onClick={() => handleBulkAssign(null, null)}
+              >
+                Unassign
+              </Button>
+            </div>
+
+            {/* Compact participant list */}
+            {filteredParticipants.length === 0 ? (
+              <p className="text-sm text-muted-foreground py-8 text-center">
+                No participants match the current filter.
+              </p>
+            ) : (
+              <div className="divide-y border rounded-xl max-h-[460px] overflow-y-auto">
+                {filteredParticipants.map((p) => {
+                  const isSelected = selectedIds.has(p.id);
+                  const track = p.trackId ? trackById.get(p.trackId) : null;
+                  const panel = p.panelId ? panelById.get(p.panelId) : null;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => toggleSelect(p.id)}
+                      className={`w-full flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-left text-sm transition-colors cursor-pointer ${
+                        isSelected ? "bg-primary/5" : "hover:bg-muted/30"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {isSelected ? (
+                          <CheckSquare className="w-4 h-4 text-primary shrink-0" />
+                        ) : (
+                          <Square className="w-4 h-4 text-muted-foreground shrink-0" />
+                        )}
+                        <div className="min-w-0">
+                          <p className="font-medium truncate">
+                            {p.registrationNumber ? `${p.registrationNumber} · ` : ""}
+                            {p.name}
+                          </p>
+                          {p.projectTitle && (
+                            <p className="text-xs text-muted-foreground truncate">
+                              {p.projectTitle}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-1 shrink-0">
+                        {track ? (
+                          <Badge variant="outline" className="text-[10px]">
+                            {track.name}
+                          </Badge>
+                        ) : (
+                          <Badge variant="secondary" className="text-[10px]">
+                            No track
+                          </Badge>
+                        )}
+                        {panel && (
+                          <Badge variant="default" className="text-[10px]">
+                            {panel.name}
+                          </Badge>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}

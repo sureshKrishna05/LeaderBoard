@@ -1,10 +1,17 @@
 "use server";
 
-import { and, desc, eq, gt, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { z } from "zod";
 import { db } from "@/db";
-import { events, judgeInvites, judgeSessions, judges } from "@/db/schema";
+import {
+  events,
+  judgeInvites,
+  judgePanelAssignments,
+  judgeSessions,
+  judges,
+  panels,
+} from "@/db/schema";
 import { getSessionUid } from "@/lib/actions/auth";
 import {
   getDummyPasswordHash,
@@ -25,7 +32,7 @@ import {
   getRequestMeta,
   rateLimitErrorMessage,
 } from "@/lib/rate-limit";
-import { entityIdSchema } from "@/lib/schemas";
+import { entityIdSchema, MAX_PANELS_PER_TRACK } from "@/lib/schemas";
 import { generateOpaqueToken, hashToken } from "@/lib/tokens";
 import { logger, scrubErrorMessage } from "@/lib/logger";
 import { invalidateEventCache } from "@/lib/queries";
@@ -36,6 +43,7 @@ const createInviteSchema = z.object({
   eventId: entityIdSchema,
   displayName: z.string().trim().min(1, "Judge name is required").max(120),
   assignedStageIds: z.array(entityIdSchema).max(20).optional().default([]),
+  assignedPanelIds: z.array(entityIdSchema).max(MAX_PANELS_PER_TRACK).optional().default([]),
   expiresInHours: z.number().int().min(1).max(168).optional().default(INVITE_TTL_HOURS_DEFAULT),
 });
 
@@ -74,6 +82,7 @@ const createJudgeAccountSchema = z.object({
   username: judgeUsernameSchema,
   password: judgePasswordSchema,
   assignedStageIds: z.array(entityIdSchema).max(20).optional().default([]),
+  assignedPanelIds: z.array(entityIdSchema).max(MAX_PANELS_PER_TRACK).optional().default([]),
 });
 
 const resetJudgePasswordSchema = z.object({
@@ -117,6 +126,7 @@ export async function createJudgeInvite(input: {
   eventId: string;
   displayName: string;
   assignedStageIds?: string[];
+  assignedPanelIds?: string[];
   expiresInHours?: number;
 }) {
   const parsed = createInviteSchema.safeParse(input);
@@ -126,6 +136,20 @@ export async function createJudgeInvite(input: {
 
   const owned = await requireOwnedEvent(parsed.data.eventId);
   if (!owned.uid || !owned.eventRow) return { error: owned.error };
+
+  const uniquePanelIds = Array.from(new Set(parsed.data.assignedPanelIds));
+  let validPanels: { id: string; trackId: string }[] = [];
+  if (uniquePanelIds.length > 0) {
+    validPanels = await db
+      .select({ id: panels.id, trackId: panels.trackId })
+      .from(panels)
+      .where(
+        and(eq(panels.eventId, parsed.data.eventId), inArray(panels.id, uniquePanelIds)),
+      );
+    if (validPanels.length !== uniquePanelIds.length) {
+      return { error: "One or more selected panels do not belong to this event." };
+    }
+  }
 
   const { token, tokenHash } = generateOpaqueToken();
   const judgeId = `j_${nanoid(12)}`;
@@ -145,6 +169,17 @@ export async function createJudgeInvite(input: {
       source: "invite",
       approvedAt: now,
     });
+
+    if (validPanels.length > 0) {
+      await tx.insert(judgePanelAssignments).values(
+        validPanels.map((p) => ({
+          eventId: parsed.data.eventId,
+          judgeId,
+          trackId: p.trackId,
+          panelId: p.id,
+        })),
+      );
+    }
 
     await tx.insert(judgeInvites).values({
       id: inviteId,
@@ -579,6 +614,7 @@ export async function createJudgeAccount(input: {
   username: string;
   password: string;
   assignedStageIds?: string[];
+  assignedPanelIds?: string[];
 }) {
   const parsed = createJudgeAccountSchema.safeParse(input);
   if (!parsed.success) {
@@ -587,6 +623,20 @@ export async function createJudgeAccount(input: {
 
   const owned = await requireOwnedEvent(parsed.data.eventId);
   if (!owned.uid || !owned.eventRow) return { error: owned.error };
+
+  const uniquePanelIds = Array.from(new Set(parsed.data.assignedPanelIds));
+  let validPanels: { id: string; trackId: string }[] = [];
+  if (uniquePanelIds.length > 0) {
+    validPanels = await db
+      .select({ id: panels.id, trackId: panels.trackId })
+      .from(panels)
+      .where(
+        and(eq(panels.eventId, parsed.data.eventId), inArray(panels.id, uniquePanelIds)),
+      );
+    if (validPanels.length !== uniquePanelIds.length) {
+      return { error: "One or more selected panels do not belong to this event." };
+    }
+  }
 
   const [existing] = await db
     .select({ id: judges.id })
@@ -623,16 +673,29 @@ export async function createJudgeAccount(input: {
   const now = new Date();
 
   try {
-    await db.insert(judges).values({
-      id: judgeId,
-      eventId: parsed.data.eventId,
-      displayName: parsed.data.displayName,
-      username: parsed.data.username,
-      passwordHash,
-      status: "approved",
-      assignedStageIds: parsed.data.assignedStageIds,
-      source: "account",
-      approvedAt: now,
+    await db.transaction(async (tx) => {
+      await tx.insert(judges).values({
+        id: judgeId,
+        eventId: parsed.data.eventId,
+        displayName: parsed.data.displayName,
+        username: parsed.data.username,
+        passwordHash,
+        status: "approved",
+        assignedStageIds: parsed.data.assignedStageIds,
+        source: "account",
+        approvedAt: now,
+      });
+
+      if (validPanels.length > 0) {
+        await tx.insert(judgePanelAssignments).values(
+          validPanels.map((p) => ({
+            eventId: parsed.data.eventId,
+            judgeId,
+            trackId: p.trackId,
+            panelId: p.id,
+          })),
+        );
+      }
     });
   } catch (err) {
     const pgCode = (err as { code?: string; cause?: { code?: string } })?.code ||
@@ -896,22 +959,43 @@ export async function listEventJudges(eventId: string) {
   const owned = await requireOwnedEvent(eventId);
   if (!owned.uid) return { error: owned.error, judges: [] };
 
-  const rows = await db
-    .select({
-      id: judges.id,
-      displayName: judges.displayName,
-      username: judges.username,
-      hasPassword: judges.passwordHash,
-      status: judges.status,
-      source: judges.source,
-      assignedStageIds: judges.assignedStageIds,
-      createdAt: judges.createdAt,
-      approvedAt: judges.approvedAt,
-      revokedAt: judges.revokedAt,
-    })
-    .from(judges)
-    .where(eq(judges.eventId, eventId))
-    .orderBy(desc(judges.createdAt));
+  const [rows, assignmentRows] = await Promise.all([
+    db
+      .select({
+        id: judges.id,
+        displayName: judges.displayName,
+        username: judges.username,
+        hasPassword: judges.passwordHash,
+        status: judges.status,
+        source: judges.source,
+        assignedStageIds: judges.assignedStageIds,
+        createdAt: judges.createdAt,
+        approvedAt: judges.approvedAt,
+        revokedAt: judges.revokedAt,
+      })
+      .from(judges)
+      .where(eq(judges.eventId, eventId))
+      .orderBy(desc(judges.createdAt)),
+    db
+      .select({
+        judgeId: judgePanelAssignments.judgeId,
+        trackId: judgePanelAssignments.trackId,
+        panelId: judgePanelAssignments.panelId,
+      })
+      .from(judgePanelAssignments)
+      .where(eq(judgePanelAssignments.eventId, eventId)),
+  ]);
+
+  const panelIdsByJudge = new Map<string, string[]>();
+  const trackIdsByJudge = new Map<string, Set<string>>();
+  for (const a of assignmentRows) {
+    const pList = panelIdsByJudge.get(a.judgeId) || [];
+    pList.push(a.panelId);
+    panelIdsByJudge.set(a.judgeId, pList);
+    const tSet = trackIdsByJudge.get(a.judgeId) || new Set<string>();
+    tSet.add(a.trackId);
+    trackIdsByJudge.set(a.judgeId, tSet);
+  }
 
   return {
     judges: rows.map((r) => ({
@@ -922,6 +1006,8 @@ export async function listEventJudges(eventId: string) {
       status: r.status,
       source: r.source,
       assignedStageIds: r.assignedStageIds,
+      assignedPanelIds: panelIdsByJudge.get(r.id) || [],
+      assignedTrackIds: Array.from(trackIdsByJudge.get(r.id) || []),
       createdAt: r.createdAt.toISOString(),
       approvedAt: r.approvedAt?.toISOString() ?? null,
       revokedAt: r.revokedAt?.toISOString() ?? null,

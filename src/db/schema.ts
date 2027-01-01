@@ -83,6 +83,48 @@ export const events = pgTable(
   ],
 );
 
+export const tracks = pgTable(
+  "tracks",
+  {
+    id: text("id").primaryKey(),
+    eventId: text("event_id")
+      .notNull()
+      .references(() => events.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("tracks_event_sort_idx").on(t.eventId, t.sortOrder, t.createdAt),
+    uniqueIndex("tracks_event_name_idx").on(t.eventId, t.name),
+  ],
+);
+
+export const panels = pgTable(
+  "panels",
+  {
+    id: text("id").primaryKey(),
+    eventId: text("event_id")
+      .notNull()
+      .references(() => events.id, { onDelete: "cascade" }),
+    trackId: text("track_id")
+      .notNull()
+      .references(() => tracks.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    maxCapacity: integer("max_capacity"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("panels_event_track_sort_idx").on(t.eventId, t.trackId, t.sortOrder),
+    uniqueIndex("panels_track_name_idx").on(t.trackId, t.name),
+  ],
+);
+
 export const participants = pgTable(
   "participants",
   {
@@ -90,6 +132,12 @@ export const participants = pgTable(
     eventId: text("event_id")
       .notNull()
       .references(() => events.id, { onDelete: "cascade" }),
+    trackId: text("track_id").references(() => tracks.id, {
+      onDelete: "set null",
+    }),
+    panelId: text("panel_id").references(() => panels.id, {
+      onDelete: "set null",
+    }),
     name: text("name").notNull(),
     projectTitle: text("project_title").notNull().default(""),
     type: text("type").notNull().default("individual"),
@@ -107,7 +155,10 @@ export const participants = pgTable(
       .notNull()
       .defaultNow(),
   },
-  (t) => [index("participants_event_created_idx").on(t.eventId, t.createdAt)],
+  (t) => [
+    index("participants_event_created_idx").on(t.eventId, t.createdAt),
+    index("participants_event_track_panel_idx").on(t.eventId, t.trackId, t.panelId),
+  ],
 );
 
 export const judges = pgTable(
@@ -135,6 +186,32 @@ export const judges = pgTable(
   (t) => [
     index("judges_event_status_idx").on(t.eventId, t.status),
     uniqueIndex("judges_event_username_idx").on(t.eventId, t.username),
+  ],
+);
+
+export const judgePanelAssignments = pgTable(
+  "judge_panel_assignments",
+  {
+    eventId: text("event_id")
+      .notNull()
+      .references(() => events.id, { onDelete: "cascade" }),
+    judgeId: text("judge_id")
+      .notNull()
+      .references(() => judges.id, { onDelete: "cascade" }),
+    trackId: text("track_id")
+      .notNull()
+      .references(() => tracks.id, { onDelete: "cascade" }),
+    panelId: text("panel_id")
+      .notNull()
+      .references(() => panels.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.judgeId, t.panelId] }),
+    index("judge_panel_assignments_event_idx").on(t.eventId),
+    index("judge_panel_assignments_panel_idx").on(t.panelId),
   ],
 );
 
@@ -303,8 +380,11 @@ export const scoreOutbox = pgTable(
 export type AdminUserRow = typeof adminUsers.$inferSelect;
 export type SessionRow = typeof sessions.$inferSelect;
 export type EventRow = typeof events.$inferSelect;
+export type TrackRow = typeof tracks.$inferSelect;
+export type PanelRow = typeof panels.$inferSelect;
 export type ParticipantRow = typeof participants.$inferSelect;
 export type JudgeRow = typeof judges.$inferSelect;
+export type JudgePanelAssignmentRow = typeof judgePanelAssignments.$inferSelect;
 export type JudgeInviteRow = typeof judgeInvites.$inferSelect;
 export type JudgeSessionRow = typeof judgeSessions.$inferSelect;
 export type ScoreRow = typeof scores.$inferSelect;

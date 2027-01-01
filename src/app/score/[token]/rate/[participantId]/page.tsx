@@ -2,7 +2,9 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import {
   getEventById,
+  getJudgeAssignedPanels,
   getParticipantPublic,
+  listPanelsByEvent,
   listScoresByJudge,
 } from "@/lib/queries";
 import { getVerifiedJudgeSession } from "@/lib/judge-auth";
@@ -41,13 +43,41 @@ export default async function RatePage({ params }: Props) {
     );
   }
 
-  const [event, participant, myScores] = await Promise.all([
+  const [event, participant, myScores, assignedPanels, eventPanels] = await Promise.all([
     getEventById(judgeSession.eventId),
     getParticipantPublic(judgeSession.eventId, participantId),
     listScoresByJudge(judgeSession.eventId, judgeSession.judgeId),
+    getJudgeAssignedPanels(judgeSession.eventId, judgeSession.judgeId),
+    listPanelsByEvent(judgeSession.eventId),
   ]);
 
   if (!event || !participant) notFound();
+
+  const allowedPanelIds = new Set(assignedPanels.map((ap) => ap.panelId));
+  const unauthorizedPanel =
+    (assignedPanels.length > 0 &&
+      (!participant.panelId || !allowedPanelIds.has(participant.panelId))) ||
+    (assignedPanels.length === 0 && eventPanels.length > 0);
+
+  if (unauthorizedPanel) {
+    return (
+      <div className="min-h-dvh flex items-center justify-center p-6 text-center bg-background">
+        <div className="max-w-sm space-y-4 border rounded-2xl p-6 bg-card">
+          <h1 className="text-xl font-bold">Not Assigned to This Panel</h1>
+          <p className="text-sm text-muted-foreground">
+            This participant is outside your currently assigned track/panel. Contact the organizer
+            if you need access.
+          </p>
+          <Link
+            href={`/score/${encodeURIComponent(event.id)}`}
+            className="inline-block text-sm font-medium text-primary underline"
+          >
+            Back to my assigned teams
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   const assignedSet = new Set(judgeSession.assignedStageIds);
   const availableStages = event.stages.filter(

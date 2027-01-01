@@ -28,6 +28,9 @@ import {
   participantSchema,
   bulkParticipantsSchema,
   leaderboardModeSchema,
+  trackInputSchema,
+  panelInputSchema,
+  swapJudgePanelsSchema,
   MAX_TEAM_MEMBERS,
   MAX_BULK_IMPORT_ROWS,
 } from "@/lib/schemas";
@@ -193,6 +196,9 @@ describe("F-07 telemetry & error scrubbing", () => {
     expect(sanitizeRouteForLog("/admin/event/ev123/judges")).toBe(
       "/admin/event/[id]/judges",
     );
+    expect(sanitizeRouteForLog("/admin/event/ev123/tracks")).toBe(
+      "/admin/event/[id]/tracks",
+    );
     expect(sanitizeRouteForLog("/unknown/secret/path")).toBe("/other");
   });
 
@@ -340,7 +346,45 @@ describe("F-18 single client IP trust boundary", () => {
   it("validates safe request IDs", () => {
     const h = new Headers({ "cf-ray": "9123456789abcdef-SIN" });
     expect(getSafeRequestId(h)).toBe("9123456789abcdef-SIN");
-    const bad = new Headers({ "cf-ray": "bad!value with spaces" });
-    expect(getSafeRequestId(bad)).not.toBe("bad!value with spaces");
+    expect(
+      getSafeRequestId(new Headers({ "cf-ray": "bad!value with spaces" })),
+    ).not.toBe("bad!value with spaces");
+  });
+});
+
+describe("Tracks, Panels & Judge Assignment schemas", () => {
+  it("validates track, panel capacity, and swap inputs", () => {
+    expect(trackInputSchema.safeParse({ eventId: "ev1", name: "Track A" }).success).toBe(true);
+    expect(trackInputSchema.safeParse({ eventId: "ev1", name: "" }).success).toBe(false);
+
+    expect(
+      panelInputSchema.safeParse({ eventId: "ev1", trackId: "trk1", name: "Panel 1", maxCapacity: 25 }).success,
+    ).toBe(true);
+    expect(
+      panelInputSchema.safeParse({ eventId: "ev1", trackId: "trk1", name: "Panel 1", maxCapacity: 0 }).success,
+    ).toBe(false);
+
+    expect(
+      swapJudgePanelsSchema.safeParse({ eventId: "ev1", judgeAId: "j1", judgeBId: "j2" }).success,
+    ).toBe(true);
+  });
+
+  it("includes Track and Panel columns in export table", () => {
+    const { columns, rows } = buildExportTable(
+      [
+        {
+          id: "p1",
+          name: "Team Alpha",
+          trackName: "Track A",
+          panelName: "Panel 1",
+        },
+      ],
+      [],
+      [],
+    );
+    expect(columns.some((c) => c.header === "Track")).toBe(true);
+    expect(columns.some((c) => c.header === "Panel")).toBe(true);
+    expect(rows[0].track).toBe("Track A");
+    expect(rows[0].panel).toBe("Panel 1");
   });
 });

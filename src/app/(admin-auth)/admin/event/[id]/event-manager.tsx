@@ -12,6 +12,17 @@ import { BlurFade } from "@/components/reactbits/blur-fade";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 
+interface TrackOption {
+  id: string;
+  name: string;
+}
+
+interface PanelOption {
+  id: string;
+  trackId: string;
+  name: string;
+}
+
 interface Participant {
   id: string;
   name: string;
@@ -22,14 +33,20 @@ interface Participant {
   registrationNumber?: string;
   description?: string;
   summary?: string;
+  trackId?: string | null;
+  panelId?: string | null;
 }
 
 export function EventManager({
   eventId,
   initialParticipants,
+  tracks = [],
+  panels = [],
 }: {
   eventId: string;
   initialParticipants: Participant[];
+  tracks?: TrackOption[];
+  panels?: PanelOption[];
 }) {
   const [participants, setParticipants] = useState(initialParticipants);
   const [adding, setAdding] = useState(false);
@@ -37,11 +54,20 @@ export function EventManager({
   const [isTeam, setIsTeam] = useState(false);
   const [memberInputs, setMemberInputs] = useState(["", "", ""]);
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
+  const [newTrackId, setNewTrackId] = useState("");
+  const [newPanelId, setNewPanelId] = useState("");
+  const [filterTrackId, setFilterTrackId] = useState("all");
   const [viewMode, setViewMode] = useState<"list" | "team">("list");
   const [searchQuery, setSearchQuery] = useState("");
   const [editingParticipant, setEditingParticipant] = useState<Participant | null>(null);
 
+  const trackNameById = new Map(tracks.map((t) => [t.id, t.name]));
+  const panelNameById = new Map(panels.map((p) => [p.id, p.name]));
+
   const filteredParticipants = participants.filter((p) => {
+    if (filterTrackId === "unassigned" && p.trackId) return false;
+    if (filterTrackId !== "all" && filterTrackId !== "unassigned" && p.trackId !== filterTrackId)
+      return false;
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
     return (
@@ -88,6 +114,8 @@ export function EventManager({
     }
 
     formData.set("projectCategory", selectedCategories.join(", "));
+    if (newTrackId) formData.set("trackId", newTrackId);
+    if (newPanelId) formData.set("panelId", newPanelId);
 
     const result = await addParticipant(eventId, formData);
     if (result.error) {
@@ -99,11 +127,22 @@ export function EventManager({
       const members = isTeam ? memberInputs.filter((m) => m.trim()) : [];
       setParticipants((prev) => [
         ...prev,
-        { id: result.id!, name, projectTitle, type: isTeam ? "team" : "individual", members, projectCategory },
+        {
+          id: result.id!,
+          name,
+          projectTitle,
+          type: isTeam ? "team" : "individual",
+          members,
+          projectCategory,
+          trackId: newTrackId || null,
+          panelId: newPanelId || null,
+        },
       ]);
       toast.success(`${name} added`);
       setMemberInputs(["", "", ""]);
       setSelectedCategories([]);
+      setNewTrackId("");
+      setNewPanelId("");
       router.refresh();
     }
     setAdding(false);
@@ -304,6 +343,43 @@ export function EventManager({
               </div>
             </div>
 
+            {tracks.length > 0 && (
+              <div className="grid sm:grid-cols-2 gap-3 max-w-md">
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Track <span className="text-muted-foreground font-normal">(optional)</span></Label>
+                  <select
+                    value={newTrackId}
+                    onChange={(e) => {
+                      setNewTrackId(e.target.value);
+                      setNewPanelId("");
+                    }}
+                    className="w-full h-9 rounded-md border bg-background px-2 text-xs"
+                  >
+                    <option value="">Unassigned</option>
+                    {tracks.map((t) => (
+                      <option key={t.id} value={t.id}>{t.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Panel <span className="text-muted-foreground font-normal">(optional)</span></Label>
+                  <select
+                    value={newPanelId}
+                    onChange={(e) => setNewPanelId(e.target.value)}
+                    disabled={!newTrackId}
+                    className="w-full h-9 rounded-md border bg-background px-2 text-xs disabled:opacity-50"
+                  >
+                    <option value="">Unassigned</option>
+                    {panels
+                      .filter((p) => p.trackId === newTrackId)
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>{p.name}</option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+            )}
+
 
 
             <div className="flex gap-2 items-center">
@@ -390,17 +466,30 @@ export function EventManager({
           </div>
         </div>
 
-        {/* Search */}
-        {participants.length > 5 && (
-          <div className="mb-3">
+        {/* Search & Track Filter */}
+        <div className="flex flex-wrap gap-2 mb-3">
+          {participants.length > 5 && (
             <Input
               placeholder="Search by name, project, location, grade..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="h-9 text-sm"
+              className="h-9 text-sm flex-1 min-w-[200px]"
             />
-          </div>
-        )}
+          )}
+          {tracks.length > 0 && (
+            <select
+              value={filterTrackId}
+              onChange={(e) => setFilterTrackId(e.target.value)}
+              className="h-9 rounded-md border bg-background px-2.5 text-xs"
+            >
+              <option value="all">All Tracks</option>
+              <option value="unassigned">Unassigned</option>
+              {tracks.map((t) => (
+                <option key={t.id} value={t.id}>{t.name}</option>
+              ))}
+            </select>
+          )}
+        </div>
 
         {participants.length === 0 ? (
           <FadeIn>
@@ -563,6 +652,14 @@ export function EventManager({
                           Solo
                         </span>
                       )}
+                      {p.trackId && trackNameById.get(p.trackId) && (
+                        <span className="shrink-0 text-[10px] font-medium border px-1.5 py-0.5 rounded">
+                          {trackNameById.get(p.trackId)}
+                          {p.panelId && panelNameById.get(p.panelId)
+                            ? ` · ${panelNameById.get(p.panelId)}`
+                            : ""}
+                        </span>
+                      )}
                     </div>
                     <div className="text-xs text-muted-foreground mt-0.5">
                       {p.projectTitle && <span>{p.projectTitle}</span>}
@@ -612,6 +709,8 @@ export function EventManager({
         <EditParticipantDialog
           eventId={eventId}
           participant={editingParticipant}
+          tracks={tracks}
+          panels={panels}
           open={!!editingParticipant}
           onClose={() => setEditingParticipant(null)}
           onSaved={(updated) => {

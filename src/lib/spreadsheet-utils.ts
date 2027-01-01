@@ -100,6 +100,8 @@ export interface ExportParticipantInput {
   name: string;
   projectTitle?: string;
   projectCategory?: string;
+  trackName?: string;
+  panelName?: string;
   type?: string;
   members?: string[];
 }
@@ -139,6 +141,8 @@ export function buildExportTable(
     const row: Record<string, string | number> = {
       teamName: toLiteralStringCell(p.name),
       projectTitle: toLiteralStringCell(p.projectTitle || ""),
+      track: toLiteralStringCell(p.trackName || ""),
+      panel: toLiteralStringCell(p.panelName || ""),
       category: toLiteralStringCell(p.projectCategory || ""),
       type: toLiteralStringCell(p.type || ""),
       members: toLiteralStringCell(membersStr),
@@ -170,6 +174,8 @@ export function buildExportTable(
     { header: "Rank", key: "rank", width: 8, numeric: true },
     { header: "Team Name", key: "teamName", width: 26 },
     { header: "Project Title", key: "projectTitle", width: 32 },
+    { header: "Track", key: "track", width: 20 },
+    { header: "Panel", key: "panel", width: 18 },
     { header: "Category", key: "category", width: 18 },
     { header: "Type", key: "type", width: 12 },
     { header: "Members", key: "members", width: 32 },

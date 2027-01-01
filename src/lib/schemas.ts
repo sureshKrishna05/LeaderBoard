@@ -179,6 +179,8 @@ export const participantSchema = z.object({
   needsOutlet: z.boolean().optional().default(false),
   table: z.number().int().min(0).max(100000).optional(),
   location: z.number().int().min(0).max(100000).optional(),
+  trackId: entityIdSchema.nullable().optional(),
+  panelId: entityIdSchema.nullable().optional(),
 });
 
 export const updateParticipantSchema = participantSchema.extend({
@@ -204,6 +206,63 @@ export const adminCorrectionSchema = z.object({
   reason: z.string().trim().min(3, "Correction reason is required").max(500),
   expectedRevision: z.number().int().min(1),
   operationId: operationIdSchema,
+});
+
+export const MAX_TRACKS_PER_EVENT = 50;
+export const MAX_PANELS_PER_TRACK = 100;
+
+export const trackInputSchema = z.object({
+  eventId: entityIdSchema,
+  name: z.string().trim().min(1, "Track name is required").max(120),
+  sortOrder: z.number().int().min(0).max(1000).optional(),
+});
+
+export const trackUpdateSchema = z.object({
+  eventId: entityIdSchema,
+  trackId: entityIdSchema,
+  name: z.string().trim().min(1, "Track name is required").max(120),
+  sortOrder: z.number().int().min(0).max(1000).optional(),
+});
+
+export const panelInputSchema = z.object({
+  eventId: entityIdSchema,
+  trackId: entityIdSchema,
+  name: z.string().trim().min(1, "Panel name is required").max(120),
+  maxCapacity: z.number().int().min(1).max(5000).nullable().optional(),
+  sortOrder: z.number().int().min(0).max(1000).optional(),
+});
+
+export const panelUpdateSchema = z.object({
+  eventId: entityIdSchema,
+  panelId: entityIdSchema,
+  name: z.string().trim().min(1, "Panel name is required").max(120),
+  maxCapacity: z.number().int().min(1).max(5000).nullable().optional(),
+  sortOrder: z.number().int().min(0).max(1000).optional(),
+});
+
+export const bulkAssignParticipantsSchema = z.object({
+  eventId: entityIdSchema,
+  participantIds: z.array(entityIdSchema).min(1).max(MAX_BULK_IMPORT_ROWS),
+  trackId: entityIdSchema.nullable(),
+  panelId: entityIdSchema.nullable(),
+});
+
+export const setJudgePanelsSchema = z.object({
+  eventId: entityIdSchema,
+  judgeId: entityIdSchema,
+  panelIds: z.array(entityIdSchema).max(MAX_PANELS_PER_TRACK),
+});
+
+export const bulkSetJudgesPanelsSchema = z.object({
+  eventId: entityIdSchema,
+  judgeIds: z.array(entityIdSchema).min(1).max(100),
+  panelIds: z.array(entityIdSchema).max(MAX_PANELS_PER_TRACK),
+});
+
+export const swapJudgePanelsSchema = z.object({
+  eventId: entityIdSchema,
+  judgeAId: entityIdSchema,
+  judgeBId: entityIdSchema,
 });
 
 export type ScoreInput = z.infer<typeof scoreSchema>;

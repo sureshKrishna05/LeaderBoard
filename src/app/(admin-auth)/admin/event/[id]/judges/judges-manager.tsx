@@ -1,18 +1,21 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  ArrowLeftRight,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
+  CheckSquare,
   Copy,
-  KeyRound,
+  ExternalLink,
+  Layers,
   Link2,
   QrCode,
   RefreshCw,
   Search,
   ShieldAlert,
+  Square,
   UserPlus,
   Users,
 } from "lucide-react";
@@ -20,8 +23,22 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import {
   approveJudge,
   createJudgeAccount,
@@ -31,6 +48,12 @@ import {
   revokeJudge,
   rotateSharedQrToken,
 } from "@/lib/actions/judges";
+import {
+  bulkSetJudgesPanels,
+  setJudgePanels,
+  swapJudgePanels,
+} from "@/lib/actions/tracks";
+import type { MappedPanel, MappedTrack } from "@/lib/queries";
 import type { Stage } from "@/lib/schemas";
 
 export interface JudgeItem {
@@ -41,10 +64,22 @@ export interface JudgeItem {
   status: string;
   source: string;
   assignedStageIds: string[];
+  assignedPanelIds: string[];
+  assignedTrackIds: string[];
   createdAt: string;
 }
 
-type StatusFilter = "all" | "approved" | "pending" | "revoked";
+export interface PanelProgressData {
+  participantCountsByPanel: Record<string, number>;
+  participantCountsByTrack: Record<string, number>;
+  unassignedParticipantCount: number;
+  totalParticipantCount: number;
+  judgeScoredByPanel: Record<string, Record<string, number>>;
+  judgeTotalScored: Record<string, number>;
+}
+
+type ActiveTab = "board" | "list" | "setup";
+type ListFilter = "all" | "approved" | "pending" | "unassigned" | "revoked";
 
 function slugifyUsername(name: string): string {
   return name
@@ -70,42 +105,196 @@ function statusBadgeVariant(status: string): "default" | "secondary" | "destruct
 }
 
 function sourceLabel(source: string): string {
-  if (source === "account") return "Jury Account";
-  if (source === "invite") return "1-Time Invite";
+  if (source === "account") return "Account";
+  if (source === "invite") return "Invite";
   if (source === "shared_qr") return "Shared QR";
   return source;
+}
+
+function CascadingTrackPanelPicker({
+  tracks,
+  panels,
+  selectedPanelIds,
+  onChange,
+  participantCountsByPanel,
+  judgeCountByPanel,
+}: {
+  tracks: MappedTrack[];
+  panels: MappedPanel[];
+  selectedPanelIds: string[];
+  onChange: (nextPanelIds: string[]) => void;
+  participantCountsByPanel: Record<string, number>;
+  judgeCountByPanel: Map<string, number>;
+}) {
+  const [expandedTrackIds, setExpandedTrackIds] = useState<string[]>(() => {
+    const activeTracks = new Set<string>();
+    for (const p of panels) {
+      if (selectedPanelIds.includes(p.id)) activeTracks.add(p.trackId);
+    }
+    if (activeTracks.size > 0) return Array.from(activeTracks);
+    return tracks.length > 0 ? [tracks[0].id] : [];
+  });
+
+  if (tracks.length === 0) {
+    return (
+      <p className="text-xs text-muted-foreground bg-muted/40 border rounded-lg p-3">
+        No tracks/panels created yet. Judge will be able to score all participants until tracks are
+        configured.
+      </p>
+    );
+  }
+
+  function toggleTrack(trackId: string) {
+    setExpandedTrackIds((prev) =>
+      prev.includes(trackId) ? prev.filter((id) => id !== trackId) : [...prev, trackId],
+    );
+  }
+
+  function togglePanel(panelId: string) {
+    onChange(
+      selectedPanelIds.includes(panelId)
+        ? selectedPanelIds.filter((id) => id !== panelId)
+        : [...selectedPanelIds, panelId],
+    );
+  }
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap gap-1.5">
+        {tracks.map((t) => {
+          const isOpen = expandedTrackIds.includes(t.id);
+          const countSelected = panels.filter(
+            (p) => p.trackId === t.id && selectedPanelIds.includes(p.id),
+          ).length;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => toggleTrack(t.id)}
+              className={`px-2.5 py-1 text-xs rounded-full border transition-colors cursor-pointer ${
+                isOpen || countSelected > 0
+                  ? "bg-primary text-primary-foreground border-primary"
+                  : "bg-background text-muted-foreground border-input hover:border-primary/50"
+              }`}
+            >
+              {t.name}
+              {countSelected > 0 ? ` (${countSelected})` : ""}
+            </button>
+          );
+        })}
+      </div>
+
+      {expandedTrackIds.length > 0 && (
+        <div className="space-y-2 border rounded-lg p-2.5 bg-muted/20">
+          {tracks
+            .filter((t) => expandedTrackIds.includes(t.id))
+            .map((t) => {
+              const tPanels = panels.filter((p) => p.trackId === t.id);
+              return (
+                <div key={t.id} className="space-y-1.5">
+                  <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+                    {t.name}
+                  </p>
+                  {tPanels.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">No panels in this track yet.</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {tPanels.map((p) => {
+                        const checked = selectedPanelIds.includes(p.id);
+                        const teamCount = participantCountsByPanel[p.id] || 0;
+                        const jCount = judgeCountByPanel.get(p.id) || 0;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => togglePanel(p.id)}
+                            className={`px-2.5 py-1.5 text-xs rounded-lg border transition-colors cursor-pointer flex items-center gap-1.5 ${
+                              checked
+                                ? "bg-primary/10 border-primary text-foreground font-medium"
+                                : "bg-background border-input text-muted-foreground hover:border-primary/50"
+                            }`}
+                          >
+                            <span>{checked ? "✓" : "+"}</span>
+                            <span>{p.name}</span>
+                            <span className="text-[10px] opacity-75 tabular-nums">
+                              ({teamCount}t · {jCount}j)
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function JudgesManager({
   eventId,
   stages,
+  tracks,
+  panels,
   initialJudges,
-  scoreCounts = {},
+  progress,
+  defaultTab = "board",
   defaultBackupOpen = false,
 }: {
   eventId: string;
   stages: Stage[];
+  tracks: MappedTrack[];
+  panels: MappedPanel[];
   initialJudges: JudgeItem[];
-  scoreCounts?: Record<string, number>;
+  progress: PanelProgressData;
+  defaultTab?: ActiveTab;
   defaultBackupOpen?: boolean;
 }) {
   const router = useRouter();
+  const [activeTab, setActiveTab] = useState<ActiveTab>(
+    defaultBackupOpen ? "setup" : defaultTab,
+  );
   const [judges, setJudges] = useState<JudgeItem[]>(initialJudges);
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-  const [backupOpen, setBackupOpen] = useState(defaultBackupOpen);
   const [busy, setBusy] = useState(false);
 
-  // Create multi-device jury account state
+  // List tab filters & bulk selection
+  const [search, setSearch] = useState("");
+  const [listFilter, setListFilter] = useState<ListFilter>("all");
+  const [trackFilter, setTrackFilter] = useState<string>("all");
+  const [selectedJudgeIds, setSelectedJudgeIds] = useState<Set<string>>(new Set());
+  const [bulkPanelOpen, setBulkPanelOpen] = useState(false);
+  const [bulkPanelIds, setBulkPanelIds] = useState<string[]>([]);
+
+  // Slide-over Add Judge Drawer
+  const [addOpen, setAddOpen] = useState(false);
+  const [addMode, setAddMode] = useState<"account" | "invite">("account");
   const [acctName, setAcctName] = useState("");
   const [acctUsername, setAcctUsername] = useState("");
   const [acctUsernameEdited, setAcctUsernameEdited] = useState(false);
   const [acctPassword, setAcctPassword] = useState("");
   const [acctStageIds, setAcctStageIds] = useState<string[]>([]);
+  const [acctPanelIds, setAcctPanelIds] = useState<string[]>([]);
 
-  // Optional backup invite state
-  const [newJudgeName, setNewJudgeName] = useState("");
-  const [inviteStageIds, setInviteStageIds] = useState<string[]>([]);
+  // Move / Swap Dialog
+  const [shuffleTarget, setShuffleTarget] = useState<JudgeItem | null>(null);
+  const [shuffleMode, setShuffleMode] = useState<"move" | "swap">("move");
+  const [movePanelIds, setMovePanelIds] = useState<string[]>([]);
+  const [swapWithJudgeId, setSwapWithJudgeId] = useState<string>("");
+
+  // Assign existing judge to a specific panel quick dialog
+  const [assignPanelTarget, setAssignPanelTarget] = useState<MappedPanel | null>(null);
+  const [assignJudgeId, setAssignJudgeId] = useState("");
+
+  // Reset password dialog
+  const [resetTarget, setResetTarget] = useState<JudgeItem | null>(null);
+  const [resetUsername, setResetUsername] = useState("");
+  const [resetPassword, setResetPassword] = useState("");
+
+  // Backup invite form in Setup tab
+  const [backupInviteName, setBackupInviteName] = useState("");
+  const [backupInvitePanelIds, setBackupInvitePanelIds] = useState<string[]>([]);
 
   // One-time reveals
   const [oneTimeCreds, setOneTimeCreds] = useState<{
@@ -119,51 +308,185 @@ export function JudgesManager({
     url: string;
   } | null>(null);
 
-  // Password reset state
-  const [resetTarget, setResetTarget] = useState<JudgeItem | null>(null);
-  const [resetUsername, setResetUsername] = useState("");
-  const [resetPassword, setResetPassword] = useState("");
+  const trackById = useMemo(() => new Map(tracks.map((t) => [t.id, t])), [tracks]);
+  const panelById = useMemo(() => new Map(panels.map((p) => [p.id, p])), [panels]);
 
-  const stageNameById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const s of stages) map.set(s.id, s.name);
+  const panelsByTrack = useMemo(() => {
+    const map = new Map<string, MappedPanel[]>();
+    for (const t of tracks) map.set(t.id, []);
+    for (const p of panels) {
+      const list = map.get(p.trackId) || [];
+      list.push(p);
+      map.set(p.trackId, list);
+    }
     return map;
-  }, [stages]);
+  }, [tracks, panels]);
 
-  const counts = useMemo(() => {
+  const judgesByPanel = useMemo(() => {
+    const map = new Map<string, JudgeItem[]>();
+    for (const p of panels) map.set(p.id, []);
+    for (const j of judges) {
+      if (j.status === "revoked") continue;
+      for (const pid of j.assignedPanelIds) {
+        const list = map.get(pid) || [];
+        list.push(j);
+        map.set(pid, list);
+      }
+    }
+    return map;
+  }, [panels, judges]);
+
+  const judgeCountByPanel = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const [pid, list] of judgesByPanel.entries()) map.set(pid, list.length);
+    return map;
+  }, [judgesByPanel]);
+
+  const stats = useMemo(() => {
     let approved = 0;
     let pending = 0;
     let revoked = 0;
-    let accounts = 0;
+    let unassigned = 0;
     for (const j of judges) {
       if (j.status === "approved") approved++;
       else if (j.status === "pending") pending++;
       else if (j.status === "revoked") revoked++;
-      if (j.hasPassword || j.source === "account") accounts++;
+      if (j.status !== "revoked" && j.assignedPanelIds.length === 0) unassigned++;
     }
-    return { total: judges.length, approved, pending, revoked, accounts };
-  }, [judges]);
+
+    // Estimate overall panel completion %
+    let totalExpected = 0;
+    let totalDone = 0;
+    for (const p of panels) {
+      const teams = progress.participantCountsByPanel[p.id] || 0;
+      const pJudges = judgesByPanel.get(p.id) || [];
+      totalExpected += teams * pJudges.length;
+      for (const j of pJudges) {
+        totalDone += progress.judgeScoredByPanel[p.id]?.[j.id] || 0;
+      }
+    }
+
+    return {
+      total: judges.length,
+      approved,
+      pending,
+      revoked,
+      unassigned,
+      totalDone,
+      totalExpected,
+    };
+  }, [judges, panels, judgesByPanel, progress]);
+
+  const pendingJudges = useMemo(
+    () => judges.filter((j) => j.status === "pending"),
+    [judges],
+  );
+  const unassignedJudges = useMemo(
+    () => judges.filter((j) => j.status === "approved" && j.assignedPanelIds.length === 0),
+    [judges],
+  );
 
   const filteredJudges = useMemo(() => {
     const q = search.trim().toLowerCase();
     return judges.filter((j) => {
-      if (statusFilter !== "all" && j.status !== statusFilter) return false;
+      if (listFilter === "approved" && j.status !== "approved") return false;
+      if (listFilter === "pending" && j.status !== "pending") return false;
+      if (listFilter === "revoked" && j.status !== "revoked") return false;
+      if (listFilter === "unassigned" && (j.status === "revoked" || j.assignedPanelIds.length > 0))
+        return false;
+      if (trackFilter !== "all" && !j.assignedTrackIds.includes(trackFilter)) return false;
       if (!q) return true;
+      const panelNames = j.assignedPanelIds
+        .map((pid) => {
+          const pnl = panelById.get(pid);
+          if (!pnl) return "";
+          return `${trackById.get(pnl.trackId)?.name || ""} ${pnl.name}`;
+        })
+        .join(" ")
+        .toLowerCase();
       return (
         j.displayName.toLowerCase().includes(q) ||
         (j.username ?? "").toLowerCase().includes(q) ||
-        j.source.toLowerCase().includes(q)
+        panelNames.includes(q)
       );
     });
-  }, [judges, search, statusFilter]);
+  }, [judges, listFilter, trackFilter, search, panelById, trackById]);
 
-  function toggleStage(list: string[], setList: (next: string[]) => void, stageId: string) {
-    setList(list.includes(stageId) ? list.filter((id) => id !== stageId) : [...list, stageId]);
+  function deriveTrackIds(panelIds: string[]): string[] {
+    const set = new Set<string>();
+    for (const pid of panelIds) {
+      const p = panelById.get(pid);
+      if (p) set.add(p.trackId);
+    }
+    return Array.from(set);
   }
 
-  async function handleCreateAccount(e: React.FormEvent) {
+  function copyUrl(path: string, label: string) {
+    navigator.clipboard.writeText(`${window.location.origin}${path}`);
+    toast.success(`${label} link copied`);
+  }
+
+  function openAddDrawer(preselectedPanelIds: string[] = []) {
+    setAcctPanelIds(preselectedPanelIds);
+    setAcctPassword(generateReadablePassword());
+    setAddOpen(true);
+  }
+
+  function openShuffle(judge: JudgeItem, mode: "move" | "swap" = "move") {
+    setShuffleTarget(judge);
+    setShuffleMode(mode);
+    setMovePanelIds(judge.assignedPanelIds);
+    setSwapWithJudgeId("");
+  }
+
+  function toggleStage(stageId: string) {
+    setAcctStageIds((prev) =>
+      prev.includes(stageId) ? prev.filter((id) => id !== stageId) : [...prev, stageId],
+    );
+  }
+
+  async function handleAddSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!acctName.trim() || acctUsername.trim().length < 3 || acctPassword.length < 8) return;
+    if (!acctName.trim()) return;
+
+    if (addMode === "invite") {
+      setBusy(true);
+      const res = await createJudgeInvite({
+        eventId,
+        displayName: acctName.trim(),
+        assignedStageIds: acctStageIds,
+        assignedPanelIds: acctPanelIds,
+      });
+      setBusy(false);
+      if (res.error || !res.invitePath || !res.judgeId) {
+        toast.error(res.error || "Could not create invite");
+        return;
+      }
+      setOneTimeLink({
+        label: `Single-use invite for ${acctName.trim()}`,
+        url: `${window.location.origin}${res.invitePath}`,
+      });
+      setJudges((prev) => [
+        {
+          id: res.judgeId!,
+          displayName: acctName.trim(),
+          status: "approved",
+          source: "invite",
+          assignedStageIds: acctStageIds,
+          assignedPanelIds: acctPanelIds,
+          assignedTrackIds: deriveTrackIds(acctPanelIds),
+          createdAt: new Date().toISOString(),
+        },
+        ...prev,
+      ]);
+      setAcctName("");
+      setAcctStageIds([]);
+      toast.success("Backup invite created — copy it now (shown once)");
+      router.refresh();
+      return;
+    }
+
+    if (acctUsername.trim().length < 3 || acctPassword.length < 8) return;
     setBusy(true);
     const res = await createJudgeAccount({
       eventId,
@@ -171,18 +494,18 @@ export function JudgesManager({
       username: acctUsername.trim().toLowerCase(),
       password: acctPassword,
       assignedStageIds: acctStageIds,
+      assignedPanelIds: acctPanelIds,
     });
     setBusy(false);
     if (res.error || !res.judgeId || !res.username || !res.loginPath) {
       toast.error(res.error || "Could not create jury account");
       return;
     }
-    const loginUrl = `${window.location.origin}${res.loginPath}`;
     setOneTimeCreds({
       displayName: res.displayName || acctName.trim(),
       username: res.username,
       password: acctPassword,
-      loginUrl,
+      loginUrl: `${window.location.origin}${res.loginPath}`,
     });
     setJudges((prev) => [
       {
@@ -193,6 +516,8 @@ export function JudgesManager({
         status: "approved",
         source: "account",
         assignedStageIds: acctStageIds,
+        assignedPanelIds: acctPanelIds,
+        assignedTrackIds: deriveTrackIds(acctPanelIds),
         createdAt: new Date().toISOString(),
       },
       ...prev,
@@ -200,93 +525,138 @@ export function JudgesManager({
     setAcctName("");
     setAcctUsername("");
     setAcctUsernameEdited(false);
-    setAcctPassword("");
-    setAcctStageIds([]);
+    setAcctPassword(generateReadablePassword());
     toast.success("Jury account created — copy credentials now (shown once)");
     router.refresh();
   }
 
-  async function handleResetPassword() {
-    if (!resetTarget || resetPassword.length < 8) return;
+  async function handleMoveConfirm() {
+    if (!shuffleTarget) return;
     setBusy(true);
-    const res = await resetJudgePassword({
+    const res = await setJudgePanels({
       eventId,
-      judgeId: resetTarget.id,
-      username: resetTarget.username ? undefined : resetUsername.trim().toLowerCase(),
-      password: resetPassword,
+      judgeId: shuffleTarget.id,
+      panelIds: movePanelIds,
     });
     setBusy(false);
     if (res.error) {
       toast.error(res.error);
       return;
     }
-    const finalUsername = res.username || resetTarget.username || "";
-    setOneTimeCreds({
-      displayName: resetTarget.displayName,
-      username: finalUsername,
-      password: resetPassword,
-      loginUrl: `${window.location.origin}/score/${eventId}`,
-    });
+    const nextTracks = deriveTrackIds(movePanelIds);
     setJudges((prev) =>
       prev.map((j) =>
-        j.id === resetTarget.id
-          ? { ...j, username: finalUsername || j.username, hasPassword: true, status: "approved" }
+        j.id === shuffleTarget.id
+          ? { ...j, assignedPanelIds: movePanelIds, assignedTrackIds: nextTracks }
           : j,
       ),
     );
-    setResetTarget(null);
-    setResetUsername("");
-    setResetPassword("");
-    toast.success("Password updated — old sessions signed out, scores preserved");
+    toast.success(`${shuffleTarget.displayName} moved (past scores preserved)`);
+    setShuffleTarget(null);
     router.refresh();
   }
 
-  async function handleCreateInvite(e: React.FormEvent) {
-    e.preventDefault();
-    if (!newJudgeName.trim()) return;
+  async function handleSwapConfirm() {
+    if (!shuffleTarget || !swapWithJudgeId) return;
+    const other = judges.find((j) => j.id === swapWithJudgeId);
+    if (!other) return;
+
     setBusy(true);
-    const res = await createJudgeInvite({
+    const res = await swapJudgePanels({
       eventId,
-      displayName: newJudgeName.trim(),
-      assignedStageIds: inviteStageIds,
+      judgeAId: shuffleTarget.id,
+      judgeBId: other.id,
     });
     setBusy(false);
-    if (res.error || !res.invitePath || !res.judgeId) {
-      toast.error(res.error || "Could not create invite");
+    if (res.error) {
+      toast.error(res.error);
       return;
     }
-    const url = `${window.location.origin}${res.invitePath}`;
-    setOneTimeLink({ label: `Single-use invite for ${newJudgeName.trim()}`, url });
-    setJudges((prev) => [
-      {
-        id: res.judgeId!,
-        displayName: newJudgeName.trim(),
-        status: "approved",
-        source: "invite",
-        assignedStageIds: inviteStageIds,
-        createdAt: new Date().toISOString(),
-      },
-      ...prev,
-    ]);
-    setNewJudgeName("");
-    setInviteStageIds([]);
-    toast.success("Invite created — copy it now (shown only once)");
+    setJudges((prev) =>
+      prev.map((j) => {
+        if (j.id === shuffleTarget.id) {
+          return {
+            ...j,
+            assignedPanelIds: other.assignedPanelIds,
+            assignedTrackIds: other.assignedTrackIds,
+          };
+        }
+        if (j.id === other.id) {
+          return {
+            ...j,
+            assignedPanelIds: shuffleTarget.assignedPanelIds,
+            assignedTrackIds: shuffleTarget.assignedTrackIds,
+          };
+        }
+        return j;
+      }),
+    );
+    toast.success(`Swapped panels between ${shuffleTarget.displayName} and ${other.displayName}`);
+    setShuffleTarget(null);
     router.refresh();
   }
 
-  async function handleRotateQr() {
+  async function handleQuickAssignToPanel() {
+    if (!assignPanelTarget || !assignJudgeId) return;
+    const judge = judges.find((j) => j.id === assignJudgeId);
+    if (!judge) return;
+    const nextPanelIds = Array.from(new Set([...judge.assignedPanelIds, assignPanelTarget.id]));
+
     setBusy(true);
-    const res = await rotateSharedQrToken(eventId);
+    const res = await setJudgePanels({
+      eventId,
+      judgeId: judge.id,
+      panelIds: nextPanelIds,
+    });
     setBusy(false);
-    if (res.error || !res.enrollmentPath) {
-      toast.error(res.error || "Failed to rotate shared QR");
+    if (res.error) {
+      toast.error(res.error);
       return;
     }
-    setOneTimeLink({
-      label: "Shared enrollment QR link (requires your approval)",
-      url: `${window.location.origin}${res.enrollmentPath}`,
+    setJudges((prev) =>
+      prev.map((j) =>
+        j.id === judge.id
+          ? {
+              ...j,
+              assignedPanelIds: nextPanelIds,
+              assignedTrackIds: deriveTrackIds(nextPanelIds),
+            }
+          : j,
+      ),
+    );
+    toast.success(`${judge.displayName} assigned to ${assignPanelTarget.name}`);
+    setAssignPanelTarget(null);
+    setAssignJudgeId("");
+    router.refresh();
+  }
+
+  async function handleBulkAssignJudges() {
+    if (selectedJudgeIds.size === 0) return;
+    const ids = Array.from(selectedJudgeIds);
+    setBusy(true);
+    const res = await bulkSetJudgesPanels({
+      eventId,
+      judgeIds: ids,
+      panelIds: bulkPanelIds,
     });
-    toast.success("Shared QR rotated — previous link retired");
+    setBusy(false);
+    if (res.error) {
+      toast.error(res.error);
+      return;
+    }
+    const idSet = new Set(ids);
+    const nextTracks = deriveTrackIds(bulkPanelIds);
+    setJudges((prev) =>
+      prev.map((j) =>
+        idSet.has(j.id)
+          ? { ...j, assignedPanelIds: bulkPanelIds, assignedTrackIds: nextTracks }
+          : j,
+      ),
+    );
+    setSelectedJudgeIds(new Set());
+    setBulkPanelOpen(false);
+    toast.success(`Updated panels for ${res.updatedJudges} judge(s)`);
+    router.refresh();
   }
 
   async function handleApprove(judgeId: string) {
@@ -338,183 +708,888 @@ export function JudgesManager({
     router.refresh();
   }
 
+  async function handleResetPassword() {
+    if (!resetTarget || resetPassword.length < 8) return;
+    setBusy(true);
+    const res = await resetJudgePassword({
+      eventId,
+      judgeId: resetTarget.id,
+      username: resetTarget.username ? undefined : resetUsername.trim().toLowerCase(),
+      password: resetPassword,
+    });
+    setBusy(false);
+    if (res.error) {
+      toast.error(res.error);
+      return;
+    }
+    const finalUsername = res.username || resetTarget.username || "";
+    setOneTimeCreds({
+      displayName: resetTarget.displayName,
+      username: finalUsername,
+      password: resetPassword,
+      loginUrl: `${window.location.origin}/score/${eventId}`,
+    });
+    setJudges((prev) =>
+      prev.map((j) =>
+        j.id === resetTarget.id
+          ? { ...j, username: finalUsername || j.username, hasPassword: true, status: "approved" }
+          : j,
+      ),
+    );
+    setResetTarget(null);
+    setResetUsername("");
+    setResetPassword("");
+    toast.success("Password updated — old sessions signed out, scores preserved");
+    router.refresh();
+  }
+
+  async function handleCreateBackupInvite(e: React.FormEvent) {
+    e.preventDefault();
+    if (!backupInviteName.trim()) return;
+    setBusy(true);
+    const res = await createJudgeInvite({
+      eventId,
+      displayName: backupInviteName.trim(),
+      assignedPanelIds: backupInvitePanelIds,
+    });
+    setBusy(false);
+    if (res.error || !res.invitePath || !res.judgeId) {
+      toast.error(res.error || "Could not create invite");
+      return;
+    }
+    setOneTimeLink({
+      label: `Single-use invite for ${backupInviteName.trim()}`,
+      url: `${window.location.origin}${res.invitePath}`,
+    });
+    setJudges((prev) => [
+      {
+        id: res.judgeId!,
+        displayName: backupInviteName.trim(),
+        status: "approved",
+        source: "invite",
+        assignedStageIds: [],
+        assignedPanelIds: backupInvitePanelIds,
+        assignedTrackIds: deriveTrackIds(backupInvitePanelIds),
+        createdAt: new Date().toISOString(),
+      },
+      ...prev,
+    ]);
+    setBackupInviteName("");
+    setBackupInvitePanelIds([]);
+    toast.success("Invite created — copy it now (shown once)");
+    router.refresh();
+  }
+
+  async function handleRotateQr() {
+    setBusy(true);
+    const res = await rotateSharedQrToken(eventId);
+    setBusy(false);
+    if (res.error || !res.enrollmentPath) {
+      toast.error(res.error || "Failed to rotate shared QR");
+      return;
+    }
+    setOneTimeLink({
+      label: "Shared enrollment QR link (requires your approval)",
+      url: `${window.location.origin}${res.enrollmentPath}`,
+    });
+    toast.success("Shared QR rotated — previous link retired");
+  }
+
+  function renderOneTimeBanners() {
+    return (
+      <>
+        {oneTimeCreds && (
+          <div className="bg-emerald-50 border border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-800 rounded-xl p-3.5 space-y-2 text-xs">
+            <strong className="text-emerald-900 dark:text-emerald-200 block">
+              Jury credentials (shown once — copy and share now):
+            </strong>
+            <div className="bg-background border rounded-lg p-2.5 font-mono space-y-0.5 break-all">
+              <div>Login: {oneTimeCreds.loginUrl}</div>
+              <div>Name: {oneTimeCreds.displayName}</div>
+              <div>Username: {oneTimeCreds.username}</div>
+              <div>Password: {oneTimeCreds.password}</div>
+            </div>
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  const text = `Jury Login (${oneTimeCreds.displayName})\nURL: ${oneTimeCreds.loginUrl}\nUsername: ${oneTimeCreds.username}\nPassword: ${oneTimeCreds.password}`;
+                  navigator.clipboard.writeText(text);
+                  toast.success("Credentials copied");
+                }}
+              >
+                <Copy className="w-3.5 h-3.5 mr-1.5" />
+                Copy All
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setOneTimeCreds(null)}>
+                Dismiss
+              </Button>
+            </div>
+          </div>
+        )}
+        {oneTimeLink && (
+          <div className="bg-amber-50 border border-amber-200 dark:bg-amber-950/40 dark:border-amber-800 rounded-xl p-3.5 space-y-2 text-xs">
+            <strong className="text-amber-900 dark:text-amber-200 block">
+              {oneTimeLink.label} — shown once only:
+            </strong>
+            <div className="flex flex-wrap gap-2 items-center">
+              <code className="flex-1 min-w-[200px] break-all bg-background p-2 rounded-lg border">
+                {oneTimeLink.url}
+              </code>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  navigator.clipboard.writeText(oneTimeLink.url);
+                  toast.success("Link copied");
+                }}
+              >
+                <Copy className="w-3.5 h-3.5 mr-1.5" />
+                Copy
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setOneTimeLink(null)}>
+                Dismiss
+              </Button>
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
+
   return (
-    <div className="space-y-6">
-      {/* Summary metrics */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+    <div className="space-y-5">
+      {/* Compact top KPI bar */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <div className="bg-card border rounded-xl p-3.5">
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <Users className="w-3.5 h-3.5" />
-            <span>Total Judges</span>
+            <span>Judges</span>
           </div>
-          <p className="text-2xl font-semibold tabular-nums mt-1">{counts.total}</p>
+          <p className="text-2xl font-semibold tabular-nums mt-1">{stats.total}</p>
         </div>
-        <div className="bg-card border rounded-xl p-3.5">
-          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Approved</span>
-          </div>
-          <p className="text-2xl font-semibold tabular-nums mt-1">{counts.approved}</p>
-        </div>
+
         <div
           className={`border rounded-xl p-3.5 ${
-            counts.pending > 0 ? "bg-amber-50/70 border-amber-300 dark:bg-amber-950/30 dark:border-amber-700" : "bg-card"
+            stats.pending > 0
+              ? "bg-amber-50/70 border-amber-300 dark:bg-amber-950/30 dark:border-amber-700"
+              : "bg-card"
           }`}
         >
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <ShieldAlert className={`w-3.5 h-3.5 ${counts.pending > 0 ? "text-amber-600" : ""}`} />
-            <span>Pending Approval</span>
+            <ShieldAlert className={`w-3.5 h-3.5 ${stats.pending > 0 ? "text-amber-600" : ""}`} />
+            <span>Pending</span>
           </div>
-          <p className="text-2xl font-semibold tabular-nums mt-1">{counts.pending}</p>
+          <p className="text-2xl font-semibold tabular-nums mt-1">{stats.pending}</p>
         </div>
+
         <div className="bg-card border rounded-xl p-3.5">
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <KeyRound className="w-3.5 h-3.5" />
-            <span>Jury Accounts</span>
+            <Layers className="w-3.5 h-3.5" />
+            <span>Tracks · Panels</span>
           </div>
-          <p className="text-2xl font-semibold tabular-nums mt-1">{counts.accounts}</p>
+          <p className="text-2xl font-semibold tabular-nums mt-1">
+            {tracks.length} · {panels.length}
+          </p>
+        </div>
+
+        <div className="bg-card border rounded-xl p-3.5">
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+            <span>Panel Progress</span>
+          </div>
+          <p className="text-2xl font-semibold tabular-nums mt-1">
+            {stats.totalExpected > 0
+              ? `${Math.round((stats.totalDone / stats.totalExpected) * 100)}%`
+              : "—"}
+          </p>
+          {stats.totalExpected > 0 && (
+            <p className="text-[11px] text-muted-foreground tabular-nums">
+              {stats.totalDone} / {stats.totalExpected} evaluations
+            </p>
+          )}
         </div>
       </div>
 
-      {/* One-time reveals always visible above sections */}
-      {oneTimeCreds && (
-        <div className="bg-emerald-50 border border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-800 rounded-xl p-4 space-y-2 text-xs">
-          <strong className="text-emerald-900 dark:text-emerald-200 block">
-            Jury credentials (shown once — copy and share now):
-          </strong>
-          <div className="bg-background border rounded-lg p-3 font-mono space-y-1 break-all">
-            <div>Login: {oneTimeCreds.loginUrl}</div>
-            <div>Name: {oneTimeCreds.displayName}</div>
-            <div>Username: {oneTimeCreds.username}</div>
-            <div>Password: {oneTimeCreds.password}</div>
-          </div>
-          <div className="flex gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                const text = `Jury Login (${oneTimeCreds.displayName})\nURL: ${oneTimeCreds.loginUrl}\nUsername: ${oneTimeCreds.username}\nPassword: ${oneTimeCreds.password}`;
-                navigator.clipboard.writeText(text);
-                toast.success("Credentials copied");
-              }}
+      {/* Tab bar + Primary actions */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex gap-1 p-1 bg-muted rounded-lg">
+          {(
+            [
+              { id: "board", label: "Live Board" },
+              { id: "list", label: `Judge List (${judges.length})` },
+              { id: "setup", label: "Setup / Backup" },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setActiveTab(t.id)}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                activeTab === t.id
+                  ? "bg-background shadow-sm text-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
             >
-              <Copy className="w-3.5 h-3.5 mr-1.5" />
-              Copy All
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <Link href={`/event/${eventId}/leaderboard`} target="_blank">
+            <Button size="sm" variant="outline">
+              Overall Leaderboard
+              <ExternalLink className="w-3.5 h-3.5 ml-1.5" />
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setOneTimeCreds(null)}>
-              Dismiss
+          </Link>
+          <Link href={`/admin/event/${eventId}/tracks`}>
+            <Button size="sm" variant="outline">
+              <Layers className="w-3.5 h-3.5 mr-1.5" />
+              Tracks &amp; Panels
             </Button>
+          </Link>
+          <Button size="sm" onClick={() => openAddDrawer()}>
+            <UserPlus className="w-3.5 h-3.5 mr-1.5" />
+            Add Judge
+          </Button>
+        </div>
+      </div>
+
+      {/* One-time reveals always stay visible */}
+      {renderOneTimeBanners()}
+
+      {/* Pending approvals strip (shown immediately whenever any QR request is waiting) */}
+      {pendingJudges.length > 0 && activeTab !== "setup" && (
+        <div className="border border-amber-300 bg-amber-50/70 dark:bg-amber-950/30 dark:border-amber-700 rounded-xl p-3.5 space-y-2">
+          <div className="flex items-center gap-2 text-xs font-semibold text-amber-900 dark:text-amber-200">
+            <ShieldAlert className="w-4 h-4" />
+            <span>Pending Approvals ({pendingJudges.length})</span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {pendingJudges.map((j) => (
+              <div
+                key={j.id}
+                className="flex items-center gap-2 bg-background border rounded-lg px-2.5 py-1.5 text-xs"
+              >
+                <span className="font-medium">{j.displayName}</span>
+                <Button size="sm" disabled={busy} onClick={() => handleApprove(j.id)}>
+                  Approve
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-destructive"
+                  disabled={busy}
+                  onClick={() => handleRevoke(j.id)}
+                >
+                  Revoke
+                </Button>
+              </div>
+            ))}
           </div>
         </div>
       )}
 
-      {oneTimeLink && (
-        <div className="bg-amber-50 border border-amber-200 dark:bg-amber-950/40 dark:border-amber-800 rounded-xl p-4 space-y-2 text-xs">
-          <strong className="text-amber-900 dark:text-amber-200 block">
-            {oneTimeLink.label} — shown once only:
-          </strong>
-          <div className="flex flex-wrap gap-2 items-center">
-            <code className="flex-1 min-w-[200px] break-all bg-background p-2 rounded-lg border">
-              {oneTimeLink.url}
-            </code>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                navigator.clipboard.writeText(oneTimeLink.url);
-                toast.success("Link copied");
-              }}
-            >
-              <Copy className="w-3.5 h-3.5 mr-1.5" />
-              Copy
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setOneTimeLink(null)}>
-              Dismiss
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {/* Primary method: Create multi-device jury account */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <UserPlus className="w-4 h-4" />
-            Create Jury Account
-          </CardTitle>
-          <CardDescription>
-            Recommended multi-device login. Judges sign in with username &amp; password at{" "}
-            <code className="bg-muted px-1 py-0.5 rounded text-xs">/score/{eventId}</code>.
-            Scores stay linked to their unique database ID across devices.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleCreateAccount} className="space-y-3">
-            <div className="grid sm:grid-cols-3 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="judge-display-name" className="text-xs">
-                  Full Name
-                </Label>
-                <Input
-                  id="judge-display-name"
-                  placeholder="e.g. Dr. Rao"
-                  value={acctName}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setAcctName(val);
-                    if (!acctUsernameEdited) setAcctUsername(slugifyUsername(val));
-                  }}
-                  maxLength={120}
-                  required
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="judge-username" className="text-xs">
-                  Username
-                </Label>
-                <Input
-                  id="judge-username"
-                  placeholder="e.g. dr-rao"
-                  value={acctUsername}
-                  onChange={(e) => {
-                    setAcctUsernameEdited(true);
-                    setAcctUsername(e.target.value.toLowerCase());
-                  }}
-                  maxLength={48}
-                  required
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="judge-password" className="text-xs">
-                  Password (min 8 chars)
-                </Label>
-                <div className="flex gap-1.5">
-                  <Input
-                    id="judge-password"
-                    placeholder="Enter or generate"
-                    value={acctPassword}
-                    onChange={(e) => setAcctPassword(e.target.value)}
-                    maxLength={128}
-                    required
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => setAcctPassword(generateReadablePassword())}
-                  >
-                    Gen
+      {/* ────────── TAB 1: LIVE BOARD ────────── */}
+      {activeTab === "board" && (
+        <div className="space-y-6">
+          {tracks.length === 0 ? (
+            <Card>
+              <CardContent className="py-10 text-center space-y-3">
+                <p className="text-sm text-muted-foreground">
+                  No tracks or panels configured yet. Create Track A, Track B, and panels to use the
+                  Live Board — or manage judges directly in the Judge List tab.
+                </p>
+                <div className="flex justify-center gap-2">
+                  <Link href={`/admin/event/${eventId}/tracks`}>
+                    <Button size="sm">
+                      <Layers className="w-3.5 h-3.5 mr-1.5" />
+                      Set Up Tracks &amp; Panels
+                    </Button>
+                  </Link>
+                  <Button size="sm" variant="outline" onClick={() => setActiveTab("list")}>
+                    Open Judge List
                   </Button>
                 </div>
+              </CardContent>
+            </Card>
+          ) : (
+            tracks.map((track) => {
+              const tPanels = panelsByTrack.get(track.id) || [];
+              const tTeams = progress.participantCountsByTrack[track.id] || 0;
+              const trackLbPath = `/event/${eventId}/leaderboard?track=${encodeURIComponent(track.id)}`;
+
+              return (
+                <div key={track.id} className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-base font-semibold">{track.name}</h3>
+                      <Badge variant="outline" className="text-[10px] tabular-nums">
+                        {tPanels.length} {tPanels.length === 1 ? "panel" : "panels"}
+                      </Badge>
+                      <Badge variant="secondary" className="text-[10px] tabular-nums">
+                        {tTeams} {tTeams === 1 ? "team" : "teams"}
+                      </Badge>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => copyUrl(trackLbPath, `${track.name} Leaderboard`)}
+                      >
+                        <Copy className="w-3.5 h-3.5 mr-1" />
+                        Copy Link
+                      </Button>
+                      <Link href={trackLbPath} target="_blank">
+                        <Button size="sm" variant="outline">
+                          Track Leaderboard
+                          <ExternalLink className="w-3.5 h-3.5 ml-1" />
+                        </Button>
+                      </Link>
+                    </div>
+                  </div>
+
+                  {tPanels.length === 0 ? (
+                    <div className="border border-dashed rounded-xl p-5 text-sm text-muted-foreground flex items-center justify-between gap-2">
+                      <span>No panels added in {track.name} yet.</span>
+                      <Link href={`/admin/event/${eventId}/tracks`}>
+                        <Button size="sm" variant="outline">
+                          Add Panels
+                        </Button>
+                      </Link>
+                    </div>
+                  ) : (
+                    <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {tPanels.map((panel) => {
+                        const teams = progress.participantCountsByPanel[panel.id] || 0;
+                        const pJudges = judgesByPanel.get(panel.id) || [];
+                        const expected = teams * pJudges.length;
+                        const done = pJudges.reduce(
+                          (sum, j) => sum + (progress.judgeScoredByPanel[panel.id]?.[j.id] || 0),
+                          0,
+                        );
+                        const pct = expected > 0 ? Math.min(100, Math.round((done / expected) * 100)) : 0;
+                        const panelLbPath = `/event/${eventId}/leaderboard?track=${encodeURIComponent(track.id)}&panel=${encodeURIComponent(panel.id)}`;
+
+                        return (
+                          <div
+                            key={panel.id}
+                            className="bg-card border rounded-xl p-4 space-y-3 flex flex-col"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <p className="font-semibold text-sm">{panel.name}</p>
+                                <p className="text-xs text-muted-foreground tabular-nums">
+                                  {panel.maxCapacity !== null
+                                    ? `${teams} / ${panel.maxCapacity} teams`
+                                    : `${teams} ${teams === 1 ? "team" : "teams"}`}
+                                  {" · "}
+                                  {pJudges.length} {pJudges.length === 1 ? "judge" : "judges"}
+                                </p>
+                              </div>
+                              <div className="flex gap-1">
+                                <Button
+                                  size="icon-sm"
+                                  variant="ghost"
+                                  title="Copy panel leaderboard link"
+                                  onClick={() =>
+                                    copyUrl(panelLbPath, `${track.name} · ${panel.name} Leaderboard`)
+                                  }
+                                >
+                                  <Copy className="w-3.5 h-3.5" />
+                                </Button>
+                                <Link href={panelLbPath} target="_blank" title="Open panel leaderboard">
+                                  <Button size="icon-sm" variant="ghost">
+                                    <ExternalLink className="w-3.5 h-3.5" />
+                                  </Button>
+                                </Link>
+                              </div>
+                            </div>
+
+                            {/* Completion progress bar */}
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
+                                <span>Scoring progress</span>
+                                <span>{expected > 0 ? `${pct}% (${done}/${expected})` : "—"}</span>
+                              </div>
+                              <div className="h-1.5 rounded-full bg-muted overflow-hidden">
+                                <div
+                                  className="h-full bg-primary transition-all"
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                            </div>
+
+                            {/* Assigned judges list */}
+                            <div className="space-y-1.5 flex-1">
+                              {pJudges.length === 0 ? (
+                                <p className="text-xs text-amber-600 py-1">No judges assigned</p>
+                              ) : (
+                                pJudges.map((j) => {
+                                  const jDone = progress.judgeScoredByPanel[panel.id]?.[j.id] || 0;
+                                  return (
+                                    <div
+                                      key={j.id}
+                                      className="flex items-center justify-between gap-2 text-xs bg-muted/40 rounded-lg px-2.5 py-1.5"
+                                    >
+                                      <span className="font-medium truncate">{j.displayName}</span>
+                                      <div className="flex items-center gap-1.5 shrink-0">
+                                        <span className="tabular-nums text-muted-foreground">
+                                          {jDone}/{teams}
+                                        </span>
+                                        <Button
+                                          size="icon-sm"
+                                          variant="ghost"
+                                          className="h-6 w-6"
+                                          title="Move or swap judge"
+                                          onClick={() => openShuffle(j, "move")}
+                                        >
+                                          <ArrowLeftRight className="w-3 h-3" />
+                                        </Button>
+                                      </div>
+                                    </div>
+                                  );
+                                })
+                              )}
+                            </div>
+
+                            <div className="flex gap-1.5 pt-1 border-t">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="flex-1"
+                                onClick={() => {
+                                  setAssignPanelTarget(panel);
+                                  setAssignJudgeId("");
+                                }}
+                              >
+                                Assign Existing
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => openAddDrawer([panel.id])}
+                              >
+                                + New
+                              </Button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+
+          {/* Unassigned judges strip */}
+          {unassignedJudges.length > 0 && (
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="text-sm">
+                  Unassigned Judges ({unassignedJudges.length})
+                </CardTitle>
+                <CardDescription>
+                  These approved judges do not have a panel yet. Click Move to assign them.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-wrap gap-2">
+                {unassignedJudges.map((j) => (
+                  <div
+                    key={j.id}
+                    className="flex items-center gap-2 border rounded-lg px-2.5 py-1.5 text-xs bg-muted/20"
+                  >
+                    <span className="font-medium">{j.displayName}</span>
+                    {j.username && (
+                      <code className="text-[10px] text-muted-foreground">@{j.username}</code>
+                    )}
+                    <Button size="sm" variant="outline" onClick={() => openShuffle(j, "move")}>
+                      Assign
+                    </Button>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      )}
+
+      {/* ────────── TAB 2: JUDGE LIST ────────── */}
+      {activeTab === "list" && (
+        <Card>
+          <CardHeader className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="relative flex-1 min-w-[220px]">
+                <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+                <Input
+                  placeholder="Search name, username, track, or panel..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="pl-8 h-9 text-sm"
+                />
               </div>
+              {tracks.length > 0 && (
+                <select
+                  value={trackFilter}
+                  onChange={(e) => setTrackFilter(e.target.value)}
+                  className="h-9 rounded-md border bg-background px-2.5 text-xs"
+                >
+                  <option value="all">All Tracks</option>
+                  {tracks.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { id: "all", label: `All (${stats.total})` },
+                    { id: "approved", label: `Approved (${stats.approved})` },
+                    { id: "pending", label: `Pending (${stats.pending})` },
+                    { id: "unassigned", label: `Unassigned (${stats.unassigned})` },
+                    { id: "revoked", label: `Revoked (${stats.revoked})` },
+                  ] as const
+                ).map((pill) => (
+                  <Button
+                    key={pill.id}
+                    size="sm"
+                    variant={listFilter === pill.id ? "default" : "outline"}
+                    onClick={() => setListFilter(pill.id)}
+                  >
+                    {pill.label}
+                  </Button>
+                ))}
+              </div>
+
+              {selectedJudgeIds.size > 0 && (
+                <Button size="sm" onClick={() => { setBulkPanelIds([]); setBulkPanelOpen(true); }}>
+                  <ArrowLeftRight className="w-3.5 h-3.5 mr-1.5" />
+                  Assign {selectedJudgeIds.size} Selected
+                </Button>
+              )}
+            </div>
+          </CardHeader>
+
+          <CardContent>
+            {filteredJudges.length === 0 ? (
+              <p className="text-sm text-muted-foreground text-center py-8">
+                No judges match the current filter.
+              </p>
+            ) : (
+              <div className="divide-y border rounded-xl overflow-hidden">
+                {filteredJudges.map((j) => {
+                  const selected = selectedJudgeIds.has(j.id);
+                  const scoredTotal = progress.judgeTotalScored[j.id] || 0;
+                  return (
+                    <div
+                      key={j.id}
+                      className={`flex flex-wrap items-center justify-between gap-3 p-3 text-sm transition-colors ${
+                        selected ? "bg-primary/5" : "bg-background hover:bg-muted/20"
+                      }`}
+                    >
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <button
+                          type="button"
+                          className="mt-0.5 cursor-pointer"
+                          onClick={() =>
+                            setSelectedJudgeIds((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(j.id)) next.delete(j.id);
+                              else next.add(j.id);
+                              return next;
+                            })
+                          }
+                          aria-label={`Select ${j.displayName}`}
+                        >
+                          {selected ? (
+                            <CheckSquare className="w-4 h-4 text-primary" />
+                          ) : (
+                            <Square className="w-4 h-4 text-muted-foreground" />
+                          )}
+                        </button>
+
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-medium">{j.displayName}</span>
+                            {j.username && (
+                              <code className="text-[11px] px-1.5 py-0.5 rounded bg-muted">
+                                @{j.username}
+                              </code>
+                            )}
+                            <Badge variant={statusBadgeVariant(j.status)} className="uppercase text-[10px]">
+                              {j.status}
+                            </Badge>
+                            <span className="text-[11px] text-muted-foreground">
+                              {sourceLabel(j.source)} · {scoredTotal} scored
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {j.assignedPanelIds.length === 0 ? (
+                              <Badge variant="secondary" className="text-[10px]">
+                                Unassigned
+                              </Badge>
+                            ) : (
+                              j.assignedPanelIds.map((pid) => {
+                                const pnl = panelById.get(pid);
+                                if (!pnl) return null;
+                                const trk = trackById.get(pnl.trackId);
+                                return (
+                                  <Badge key={pid} variant="outline" className="text-[10px]">
+                                    {trk ? `${trk.name} · ` : ""}
+                                    {pnl.name}
+                                  </Badge>
+                                );
+                              })
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {j.status === "pending" && (
+                          <Button size="sm" disabled={busy} onClick={() => handleApprove(j.id)}>
+                            Approve
+                          </Button>
+                        )}
+                        {j.status !== "revoked" && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => openShuffle(j, "move")}
+                          >
+                            <ArrowLeftRight className="w-3.5 h-3.5 mr-1" />
+                            Move / Swap
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setResetTarget(j);
+                            setResetUsername(j.username || slugifyUsername(j.displayName));
+                            setResetPassword(generateReadablePassword());
+                          }}
+                        >
+                          {j.hasPassword ? "Reset Password" : "Set Password"}
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => handleReissue(j)}>
+                          Invite
+                        </Button>
+                        {j.status !== "revoked" && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-destructive"
+                            disabled={busy}
+                            onClick={() => handleRevoke(j.id)}
+                          >
+                            Revoke
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* ────────── TAB 3: SETUP / BACKUP ────────── */}
+      {activeTab === "setup" && (
+        <div className="space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Layers className="w-4 h-4" />
+                Tracks, Panels &amp; Student Distribution
+              </CardTitle>
+              <CardDescription>
+                Configure Track A to N, panel limits, bulk student assignments, and auto-distribution
+                on the dedicated Tracks &amp; Panels page.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Link href={`/admin/event/${eventId}/tracks`}>
+                <Button size="sm">Open Tracks &amp; Panels Manager</Button>
+              </Link>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Link2 className="w-4 h-4" />
+                Optional Backup: Single-Use Invites
+              </CardTitle>
+              <CardDescription>
+                Backup access method when a judge cannot use username/password login.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={handleCreateBackupInvite} className="space-y-3">
+                <div className="flex flex-wrap gap-2 items-end">
+                  <div className="flex-1 min-w-[220px] space-y-1.5">
+                    <Label className="text-xs">Judge Name</Label>
+                    <Input
+                      placeholder="e.g. Guest Judge"
+                      value={backupInviteName}
+                      onChange={(e) => setBackupInviteName(e.target.value)}
+                      maxLength={120}
+                    />
+                  </div>
+                  <Button type="submit" size="sm" disabled={busy || !backupInviteName.trim()}>
+                    <Link2 className="w-3.5 h-3.5 mr-1.5" />
+                    Create Invite
+                  </Button>
+                </div>
+                {tracks.length > 0 && (
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Assign Track &amp; Panel (optional)</Label>
+                    <CascadingTrackPanelPicker
+                      tracks={tracks}
+                      panels={panels}
+                      selectedPanelIds={backupInvitePanelIds}
+                      onChange={setBackupInvitePanelIds}
+                      participantCountsByPanel={progress.participantCountsByPanel}
+                      judgeCountByPanel={judgeCountByPanel}
+                    />
+                  </div>
+                )}
+              </form>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <QrCode className="w-4 h-4" />
+                Optional Backup: Shared Enrollment QR
+              </CardTitle>
+              <CardDescription>
+                Rotating retires the previous shared link immediately. Judges enrolling via QR
+                require your approval before scoring.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Button size="sm" variant="outline" disabled={busy} onClick={handleRotateQr}>
+                <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+                Rotate Shared QR
+              </Button>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {/* ────────── ADD JUDGE SLIDE-OVER DRAWER ────────── */}
+      <Sheet open={addOpen} onOpenChange={setAddOpen}>
+        <SheetContent side="right" className="w-full sm:max-w-md overflow-y-auto">
+          <SheetHeader>
+            <SheetTitle>Add Judge</SheetTitle>
+            <SheetDescription>
+              Create a multi-device jury account (recommended) or a one-time backup invite, and
+              assign their Track &amp; Panel right away.
+            </SheetDescription>
+          </SheetHeader>
+
+          <form onSubmit={handleAddSubmit} className="space-y-4 px-4 pb-6">
+            <div className="flex gap-1 p-1 bg-muted rounded-lg w-fit">
+              <button
+                type="button"
+                onClick={() => setAddMode("account")}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
+                  addMode === "account" ? "bg-background shadow-sm" : "text-muted-foreground"
+                }`}
+              >
+                Jury Account
+              </button>
+              <button
+                type="button"
+                onClick={() => setAddMode("invite")}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
+                  addMode === "invite" ? "bg-background shadow-sm" : "text-muted-foreground"
+                }`}
+              >
+                1-Time Invite (Backup)
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs">Full Name</Label>
+              <Input
+                placeholder="e.g. Dr. Rao"
+                value={acctName}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setAcctName(val);
+                  if (!acctUsernameEdited) setAcctUsername(slugifyUsername(val));
+                }}
+                maxLength={120}
+                required
+              />
+            </div>
+
+            {addMode === "account" && (
+              <>
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Username</Label>
+                  <Input
+                    placeholder="e.g. dr-rao"
+                    value={acctUsername}
+                    onChange={(e) => {
+                      setAcctUsernameEdited(true);
+                      setAcctUsername(e.target.value.toLowerCase());
+                    }}
+                    maxLength={48}
+                    required
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Password (min 8 chars)</Label>
+                  <div className="flex gap-1.5">
+                    <Input
+                      value={acctPassword}
+                      onChange={(e) => setAcctPassword(e.target.value)}
+                      maxLength={128}
+                      required
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setAcctPassword(generateReadablePassword())}
+                    >
+                      Gen
+                    </Button>
+                  </div>
+                </div>
+              </>
+            )}
+
+            <div className="space-y-1.5">
+              <Label className="text-xs">Assign Track(s) &amp; Panel(s)</Label>
+              <CascadingTrackPanelPicker
+                tracks={tracks}
+                panels={panels}
+                selectedPanelIds={acctPanelIds}
+                onChange={setAcctPanelIds}
+                participantCountsByPanel={progress.participantCountsByPanel}
+                judgeCountByPanel={judgeCountByPanel}
+              />
             </div>
 
             {stages.length > 0 && (
               <div className="space-y-1.5">
                 <Label className="text-xs">
-                  Assigned Stages{" "}
-                  <span className="text-muted-foreground font-normal">
-                    (optional — leave unselected for all stages)
-                  </span>
+                  Stages <span className="text-muted-foreground">(optional — blank = all)</span>
                 </Label>
                 <div className="flex flex-wrap gap-1.5">
                   {stages.map((s) => {
@@ -523,11 +1598,11 @@ export function JudgesManager({
                       <button
                         key={s.id}
                         type="button"
-                        onClick={() => toggleStage(acctStageIds, setAcctStageIds, s.id)}
-                        className={`px-2.5 py-1 text-xs rounded-full border transition-colors cursor-pointer ${
+                        onClick={() => toggleStage(s.id)}
+                        className={`px-2.5 py-1 text-xs rounded-full border cursor-pointer ${
                           selected
                             ? "bg-primary text-primary-foreground border-primary"
-                            : "bg-background text-muted-foreground border-input hover:border-primary/50"
+                            : "bg-background text-muted-foreground border-input"
                         }`}
                       >
                         {selected && "✓ "}
@@ -539,313 +1614,238 @@ export function JudgesManager({
               </div>
             )}
 
-            <Button
-              type="submit"
-              size="sm"
-              disabled={
-                busy ||
-                !acctName.trim() ||
-                acctUsername.trim().length < 3 ||
-                acctPassword.length < 8
-              }
-            >
-              <UserPlus className="w-3.5 h-3.5 mr-1.5" />
-              Create Jury Account
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
-
-      {/* Optional backup access: Invites & Shared QR */}
-      <Card>
-        <CardHeader
-          className="cursor-pointer select-none"
-          onClick={() => setBackupOpen((prev) => !prev)}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <CardTitle className="flex items-center gap-2">
-                <Link2 className="w-4 h-4" />
-                Optional Backup: Invites &amp; Shared QR
-              </CardTitle>
-              <CardDescription className="mt-1">
-                Keep single-use invite links or a rotating shared QR link as backups when a judge
-                cannot use username/password sign-in.
-              </CardDescription>
-            </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={backupOpen ? "Collapse backup access" : "Expand backup access"}
-            >
-              {backupOpen ? (
-                <ChevronUp className="w-4 h-4" />
-              ) : (
-                <ChevronDown className="w-4 h-4" />
-              )}
-            </Button>
-          </div>
-        </CardHeader>
-        {backupOpen && (
-          <CardContent className="space-y-4 border-t pt-4">
-            <form onSubmit={handleCreateInvite} className="space-y-3">
-              <div className="flex flex-wrap gap-2 items-end">
-                <div className="flex-1 min-w-[220px] space-y-1.5">
-                  <Label htmlFor="invite-judge-name" className="text-xs">
-                    Single-Use Invite Link
-                  </Label>
-                  <Input
-                    id="invite-judge-name"
-                    placeholder="Judge name (e.g. Guest Judge)"
-                    value={newJudgeName}
-                    onChange={(e) => setNewJudgeName(e.target.value)}
-                    maxLength={120}
-                  />
-                </div>
-                <Button type="submit" size="sm" disabled={busy || !newJudgeName.trim()}>
-                  <Link2 className="w-3.5 h-3.5 mr-1.5" />
-                  Create Invite
-                </Button>
-              </div>
-
-              {stages.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {stages.map((s) => {
-                    const selected = inviteStageIds.includes(s.id);
-                    return (
-                      <button
-                        key={s.id}
-                        type="button"
-                        onClick={() => toggleStage(inviteStageIds, setInviteStageIds, s.id)}
-                        className={`px-2.5 py-1 text-xs rounded-full border transition-colors cursor-pointer ${
-                          selected
-                            ? "bg-primary text-primary-foreground border-primary"
-                            : "bg-background text-muted-foreground border-input hover:border-primary/50"
-                        }`}
-                      >
-                        {selected && "✓ "}
-                        {s.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </form>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t">
-              <div className="space-y-0.5">
-                <p className="text-sm font-medium flex items-center gap-1.5">
-                  <QrCode className="w-3.5 h-3.5" />
-                  Shared Enrollment QR Link
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  Rotating retires the previous shared link immediately. Judges who enroll via QR
-                  appear as <strong>Pending Approval</strong> below.
-                </p>
-              </div>
-              <Button size="sm" variant="outline" disabled={busy} onClick={handleRotateQr}>
-                <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
-                Rotate Shared QR
+            <div className="flex gap-2 pt-2">
+              <Button
+                type="submit"
+                className="flex-1"
+                disabled={
+                  busy ||
+                  !acctName.trim() ||
+                  (addMode === "account" &&
+                    (acctUsername.trim().length < 3 || acctPassword.length < 8))
+                }
+              >
+                {addMode === "account" ? "Create & Keep Adding" : "Create Backup Invite"}
+              </Button>
+              <Button type="button" variant="outline" onClick={() => setAddOpen(false)}>
+                Done
               </Button>
             </div>
-          </CardContent>
-        )}
-      </Card>
+          </form>
+        </SheetContent>
+      </Sheet>
 
-      {/* Judge Roster */}
-      <Card>
-        <CardHeader>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <CardTitle>Judge Roster ({filteredJudges.length})</CardTitle>
-              <CardDescription>
-                Approve pending QR enrollments, reset passwords, reissue backup invites, or revoke
-                access.
-              </CardDescription>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {(
-                [
-                  { id: "all", label: `All (${counts.total})` },
-                  { id: "approved", label: `Approved (${counts.approved})` },
-                  { id: "pending", label: `Pending (${counts.pending})` },
-                  { id: "revoked", label: `Revoked (${counts.revoked})` },
-                ] as const
-              ).map((tab) => (
-                <Button
-                  key={tab.id}
-                  type="button"
-                  size="sm"
-                  variant={statusFilter === tab.id ? "default" : "outline"}
-                  onClick={() => setStatusFilter(tab.id)}
-                >
-                  {tab.label}
-                </Button>
-              ))}
-            </div>
-          </div>
+      {/* ────────── MOVE / SWAP DIALOG ────────── */}
+      <Dialog open={!!shuffleTarget} onOpenChange={(o) => !o && setShuffleTarget(null)}>
+        <DialogContent className="max-w-md max-h-[85dvh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Move or Swap — {shuffleTarget?.displayName}</DialogTitle>
+            <DialogDescription>
+              All previously submitted scores stay safe and attributed to this judge.
+            </DialogDescription>
+          </DialogHeader>
 
-          {judges.length > 0 && (
-            <div className="relative mt-2">
-              <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
-              <Input
-                placeholder="Search by name, username, or source..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="pl-8 h-9 text-sm"
-              />
+          <div className="space-y-4 pt-2">
+            <div className="flex gap-1 p-1 bg-muted rounded-lg w-fit">
+              <button
+                type="button"
+                onClick={() => setShuffleMode("move")}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
+                  shuffleMode === "move" ? "bg-background shadow-sm" : "text-muted-foreground"
+                }`}
+              >
+                Move to Panel(s)
+              </button>
+              <button
+                type="button"
+                onClick={() => setShuffleMode("swap")}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
+                  shuffleMode === "swap" ? "bg-background shadow-sm" : "text-muted-foreground"
+                }`}
+              >
+                Swap with Judge
+              </button>
             </div>
-          )}
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {filteredJudges.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-8 text-center">
-              {judges.length === 0
-                ? "No judges registered yet. Create a jury account above or use an optional backup invite."
-                : "No judges match the current filter."}
-            </p>
-          ) : (
-            <div className="divide-y border rounded-xl overflow-hidden">
-              {filteredJudges.map((j) => {
-                const submitted = scoreCounts[j.id] || 0;
-                const assignedNames = j.assignedStageIds
-                  .map((sid) => stageNameById.get(sid))
-                  .filter(Boolean);
-                return (
-                  <div
-                    key={j.id}
-                    className="flex flex-wrap items-center justify-between gap-3 p-3.5 bg-background hover:bg-muted/20 transition-colors"
-                  >
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium text-sm">{j.displayName}</span>
-                        {j.username && (
-                          <code className="text-[11px] px-1.5 py-0.5 rounded bg-muted">
-                            @{j.username}
-                          </code>
-                        )}
-                        <Badge variant={statusBadgeVariant(j.status)} className="uppercase text-[10px]">
-                          {j.status}
-                        </Badge>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-                        <span>{sourceLabel(j.source)}</span>
-                        <span className="tabular-nums">
-                          {submitted} {submitted === 1 ? "score" : "scores"}
-                        </span>
-                        <span>
-                          {assignedNames.length > 0
-                            ? `Stages: ${assignedNames.join(", ")}`
-                            : "All stages"}
-                        </span>
-                      </div>
-                    </div>
 
-                    <div className="flex flex-wrap gap-1.5">
-                      {j.status === "pending" && (
-                        <Button
-                          size="sm"
-                          disabled={busy}
-                          onClick={() => handleApprove(j.id)}
-                        >
-                          Approve
-                        </Button>
-                      )}
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={busy}
-                        onClick={() => {
-                          setResetTarget(j);
-                          setResetUsername(j.username || slugifyUsername(j.displayName));
-                          setResetPassword(generateReadablePassword());
-                        }}
-                      >
-                        {j.hasPassword ? "Reset Password" : "Set Password"}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={busy}
-                        onClick={() => handleReissue(j)}
-                      >
-                        Reissue Invite
-                      </Button>
-                      {j.status !== "revoked" && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="text-destructive"
-                          disabled={busy}
-                          onClick={() => handleRevoke(j.id)}
-                        >
-                          Revoke
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {resetTarget && (
-            <div className="border rounded-xl p-4 bg-muted/30 space-y-3 text-xs">
-              <div className="font-semibold text-sm">
-                {resetTarget.hasPassword ? "Reset password" : "Set password"} for{" "}
-                {resetTarget.displayName}
-              </div>
-              <p className="text-muted-foreground">
-                Saving revokes existing active sessions for this judge while preserving all
-                submitted scores.
-              </p>
-              <div className="grid sm:grid-cols-2 gap-2">
-                {!resetTarget.username && (
-                  <Input
-                    placeholder="Username (min 3 chars)"
-                    value={resetUsername}
-                    onChange={(e) => setResetUsername(e.target.value.toLowerCase())}
-                    maxLength={48}
-                  />
-                )}
-                <div className="flex gap-1.5">
-                  <Input
-                    placeholder="New password (min 8 chars)"
-                    value={resetPassword}
-                    onChange={(e) => setResetPassword(e.target.value)}
-                    maxLength={128}
-                  />
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setResetPassword(generateReadablePassword())}
-                  >
-                    Gen
+            {shuffleMode === "move" ? (
+              <div className="space-y-3">
+                <CascadingTrackPanelPicker
+                  tracks={tracks}
+                  panels={panels}
+                  selectedPanelIds={movePanelIds}
+                  onChange={setMovePanelIds}
+                  participantCountsByPanel={progress.participantCountsByPanel}
+                  judgeCountByPanel={judgeCountByPanel}
+                />
+                <div className="flex gap-2">
+                  <Button className="flex-1" disabled={busy} onClick={handleMoveConfirm}>
+                    Save Assignment
+                  </Button>
+                  <Button variant="ghost" disabled={busy} onClick={() => setMovePanelIds([])}>
+                    Clear
                   </Button>
                 </div>
               </div>
-              <div className="flex gap-2">
-                <Button
-                  size="sm"
-                  disabled={
-                    busy ||
-                    resetPassword.length < 8 ||
-                    (!resetTarget.username && resetUsername.trim().length < 3)
-                  }
-                  onClick={handleResetPassword}
+            ) : (
+              <div className="space-y-3">
+                <Label className="text-xs">Choose Judge to Swap Panels With</Label>
+                <select
+                  value={swapWithJudgeId}
+                  onChange={(e) => setSwapWithJudgeId(e.target.value)}
+                  className="w-full h-9 rounded-md border bg-background px-2.5 text-sm"
                 >
-                  Save Password
+                  <option value="">Select judge…</option>
+                  {judges
+                    .filter((j) => j.id !== shuffleTarget?.id && j.status !== "revoked")
+                    .map((j) => (
+                      <option key={j.id} value={j.id}>
+                        {j.displayName} (
+                        {j.assignedPanelIds.length === 0
+                          ? "Unassigned"
+                          : j.assignedPanelIds
+                              .map((pid) => panelById.get(pid)?.name)
+                              .filter(Boolean)
+                              .join(", ")}
+                        )
+                      </option>
+                    ))}
+                </select>
+                <Button
+                  className="w-full"
+                  disabled={busy || !swapWithJudgeId}
+                  onClick={handleSwapConfirm}
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5 mr-1.5" />
+                  Swap Panels Atomically
                 </Button>
-                <Button size="sm" variant="ghost" onClick={() => setResetTarget(null)}>
-                  Cancel
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* ────────── ASSIGN EXISTING JUDGE TO PANEL DIALOG ────────── */}
+      <Dialog
+        open={!!assignPanelTarget}
+        onOpenChange={(o) => !o && setAssignPanelTarget(null)}
+      >
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Assign Judge to {assignPanelTarget?.name}</DialogTitle>
+            <DialogDescription>
+              Adds this panel to the selected judge&apos;s current assignments.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 pt-2">
+            <select
+              value={assignJudgeId}
+              onChange={(e) => setAssignJudgeId(e.target.value)}
+              className="w-full h-9 rounded-md border bg-background px-2.5 text-sm"
+            >
+              <option value="">Select judge…</option>
+              {judges
+                .filter(
+                  (j) =>
+                    j.status !== "revoked" &&
+                    assignPanelTarget &&
+                    !j.assignedPanelIds.includes(assignPanelTarget.id),
+                )
+                .map((j) => (
+                  <option key={j.id} value={j.id}>
+                    {j.displayName} ({j.assignedPanelIds.length} panels)
+                  </option>
+                ))}
+            </select>
+            <Button
+              className="w-full"
+              disabled={busy || !assignJudgeId}
+              onClick={handleQuickAssignToPanel}
+            >
+              Assign to Panel
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* ────────── BULK ASSIGN JUDGES DIALOG ────────── */}
+      <Dialog open={bulkPanelOpen} onOpenChange={setBulkPanelOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Bulk Assign {selectedJudgeIds.size} Judges</DialogTitle>
+            <DialogDescription>
+              Replaces the selected judges&apos; panel assignments atomically.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 pt-2">
+            <CascadingTrackPanelPicker
+              tracks={tracks}
+              panels={panels}
+              selectedPanelIds={bulkPanelIds}
+              onChange={setBulkPanelIds}
+              participantCountsByPanel={progress.participantCountsByPanel}
+              judgeCountByPanel={judgeCountByPanel}
+            />
+            <Button className="w-full" disabled={busy} onClick={handleBulkAssignJudges}>
+              Apply to {selectedJudgeIds.size} Judges
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* ────────── RESET PASSWORD DIALOG ────────── */}
+      <Dialog open={!!resetTarget} onOpenChange={(o) => !o && setResetTarget(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>
+              {resetTarget?.hasPassword ? "Reset Password" : "Set Password"} —{" "}
+              {resetTarget?.displayName}
+            </DialogTitle>
+            <DialogDescription>
+              Signs out active sessions on old devices while preserving all submitted scores.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 pt-2">
+            {resetTarget && !resetTarget.username && (
+              <div className="space-y-1">
+                <Label className="text-xs">Username</Label>
+                <Input
+                  value={resetUsername}
+                  onChange={(e) => setResetUsername(e.target.value.toLowerCase())}
+                  maxLength={48}
+                />
+              </div>
+            )}
+            <div className="space-y-1">
+              <Label className="text-xs">New Password (min 8 chars)</Label>
+              <div className="flex gap-1.5">
+                <Input
+                  value={resetPassword}
+                  onChange={(e) => setResetPassword(e.target.value)}
+                  maxLength={128}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setResetPassword(generateReadablePassword())}
+                >
+                  Gen
                 </Button>
               </div>
             </div>
-          )}
-        </CardContent>
-      </Card>
+            <Button
+              className="w-full"
+              disabled={
+                busy ||
+                resetPassword.length < 8 ||
+                Boolean(resetTarget && !resetTarget.username && resetUsername.trim().length < 3)
+              }
+              onClick={handleResetPassword}
+            >
+              Save Password
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

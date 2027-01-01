@@ -2,11 +2,16 @@ import { asc, desc, eq, and, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   events,
+  judgePanelAssignments,
+  panels,
   participants,
   scores,
+  tracks,
   type EventRow,
+  type PanelRow,
   type ParticipantRow,
   type ScoreRow,
+  type TrackRow,
 } from "@/db/schema";
 import { hashToken } from "@/lib/tokens";
 import type { Stage } from "@/lib/schemas";
@@ -24,7 +29,33 @@ export interface PublicParticipant {
   grade: string;
   table: number | undefined;
   location: number | undefined;
+  trackId: string | null;
+  panelId: string | null;
   createdAt: string;
+}
+
+export interface MappedTrack {
+  id: string;
+  eventId: string;
+  name: string;
+  sortOrder: number;
+  createdAt: string;
+}
+
+export interface MappedPanel {
+  id: string;
+  eventId: string;
+  trackId: string;
+  name: string;
+  maxCapacity: number | null;
+  sortOrder: number;
+  createdAt: string;
+}
+
+export interface MappedJudgePanelAssignment {
+  judgeId: string;
+  trackId: string;
+  panelId: string;
 }
 
 export interface AdminParticipant extends PublicParticipant {
@@ -73,6 +104,8 @@ export function mapPublicParticipant(row: ParticipantRow): PublicParticipant {
     grade: row.grade,
     table: row.tableNumber ?? undefined,
     location: row.locationNumber ?? undefined,
+    trackId: row.trackId ?? null,
+    panelId: row.panelId ?? null,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -336,6 +369,167 @@ export function invalidatePublicSnapshot(eventId: string) {
   for (const key of snapshotCache.keys()) {
     if (key.startsWith(`${eventId}:`)) snapshotCache.delete(key);
   }
+}
+
+export function mapTrack(row: TrackRow): MappedTrack {
+  return {
+    id: row.id,
+    eventId: row.eventId,
+    name: row.name,
+    sortOrder: row.sortOrder,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export function mapPanel(row: PanelRow): MappedPanel {
+  return {
+    id: row.id,
+    eventId: row.eventId,
+    trackId: row.trackId,
+    name: row.name,
+    maxCapacity: row.maxCapacity ?? null,
+    sortOrder: row.sortOrder,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export async function listTracksByEvent(eventId: string): Promise<MappedTrack[]> {
+  const rows = await db
+    .select()
+    .from(tracks)
+    .where(eq(tracks.eventId, eventId))
+    .orderBy(asc(tracks.sortOrder), asc(tracks.createdAt));
+  return rows.map(mapTrack);
+}
+
+export async function listPanelsByEvent(eventId: string): Promise<MappedPanel[]> {
+  const rows = await db
+    .select()
+    .from(panels)
+    .where(eq(panels.eventId, eventId))
+    .orderBy(asc(panels.sortOrder), asc(panels.createdAt));
+  return rows.map(mapPanel);
+}
+
+export async function listJudgePanelAssignments(
+  eventId: string,
+): Promise<MappedJudgePanelAssignment[]> {
+  return db
+    .select({
+      judgeId: judgePanelAssignments.judgeId,
+      trackId: judgePanelAssignments.trackId,
+      panelId: judgePanelAssignments.panelId,
+    })
+    .from(judgePanelAssignments)
+    .where(eq(judgePanelAssignments.eventId, eventId));
+}
+
+export async function getJudgeAssignedPanels(
+  eventId: string,
+  judgeId: string,
+): Promise<{ trackId: string; trackName: string; panelId: string; panelName: string }[]> {
+  return db
+    .select({
+      trackId: tracks.id,
+      trackName: tracks.name,
+      panelId: panels.id,
+      panelName: panels.name,
+    })
+    .from(judgePanelAssignments)
+    .innerJoin(tracks, eq(tracks.id, judgePanelAssignments.trackId))
+    .innerJoin(panels, eq(panels.id, judgePanelAssignments.panelId))
+    .where(
+      and(
+        eq(judgePanelAssignments.eventId, eventId),
+        eq(judgePanelAssignments.judgeId, judgeId),
+      ),
+    )
+    .orderBy(asc(tracks.sortOrder), asc(panels.sortOrder));
+}
+
+/**
+ * Compact SQL aggregates for the live admin board (scales cleanly with hundreds of students).
+ */
+export async function getEventPanelProgress(eventId: string): Promise<{
+  participantCountsByPanel: Record<string, number>;
+  participantCountsByTrack: Record<string, number>;
+  unassignedParticipantCount: number;
+  totalParticipantCount: number;
+  judgeScoredByPanel: Record<string, Record<string, number>>;
+  judgeTotalScored: Record<string, number>;
+}> {
+  const [panelParticipantRows, trackParticipantRows, scoredByPanelRows, totalScoredRows] =
+    await Promise.all([
+      db
+        .select({
+          panelId: participants.panelId,
+          count: sql<number>`cast(count(*) as int)`,
+        })
+        .from(participants)
+        .where(eq(participants.eventId, eventId))
+        .groupBy(participants.panelId),
+      db
+        .select({
+          trackId: participants.trackId,
+          count: sql<number>`cast(count(*) as int)`,
+        })
+        .from(participants)
+        .where(eq(participants.eventId, eventId))
+        .groupBy(participants.trackId),
+      db
+        .select({
+          panelId: participants.panelId,
+          judgeId: scores.judgeId,
+          count: sql<number>`cast(count(distinct ${scores.participantId}) as int)`,
+        })
+        .from(scores)
+        .innerJoin(participants, eq(participants.id, scores.participantId))
+        .where(eq(scores.eventId, eventId))
+        .groupBy(participants.panelId, scores.judgeId),
+      db
+        .select({
+          judgeId: scores.judgeId,
+          count: sql<number>`cast(count(distinct ${scores.participantId}) as int)`,
+        })
+        .from(scores)
+        .where(eq(scores.eventId, eventId))
+        .groupBy(scores.judgeId),
+    ]);
+
+  const participantCountsByPanel: Record<string, number> = {};
+  let unassignedParticipantCount = 0;
+  let totalParticipantCount = 0;
+  for (const r of panelParticipantRows) {
+    totalParticipantCount += r.count;
+    if (r.panelId) participantCountsByPanel[r.panelId] = r.count;
+    else unassignedParticipantCount += r.count;
+  }
+
+  const participantCountsByTrack: Record<string, number> = {};
+  for (const r of trackParticipantRows) {
+    if (r.trackId) participantCountsByTrack[r.trackId] = r.count;
+  }
+
+  const judgeScoredByPanel: Record<string, Record<string, number>> = {};
+  for (const r of scoredByPanelRows) {
+    if (!r.panelId || !r.judgeId) continue;
+    if (!judgeScoredByPanel[r.panelId]) judgeScoredByPanel[r.panelId] = {};
+    judgeScoredByPanel[r.panelId][r.judgeId] = r.count;
+  }
+
+  const judgeTotalScored: Record<string, number> = {};
+  for (const r of totalScoredRows) {
+    if (r.judgeId) judgeTotalScored[r.judgeId] = r.count;
+  }
+
+  return {
+    participantCountsByPanel,
+    participantCountsByTrack,
+    unassignedParticipantCount,
+    totalParticipantCount,
+    judgeScoredByPanel,
+    judgeTotalScored,
+  };
 }
 
 export async function getCoalescedPublicScoresSnapshot(

@@ -1,7 +1,9 @@
 import {
   getOwnedEventById,
+  listPanelsByEvent,
   listParticipantsPublic,
   listScoresByEvent,
+  listTracksByEvent,
 } from "@/lib/queries";
 import { getSessionUid } from "@/lib/actions/auth";
 import { listEventJudges } from "@/lib/actions/judges";
@@ -29,11 +31,13 @@ export default async function EventPage({ params }: Props) {
   const event = await getOwnedEventById(id, uid);
   if (!event) notFound();
 
-  const [participants, scores, judgesResult] = await Promise.all([
+  const [participants, scores, judgesResult, tracks, panels] = await Promise.all([
     // Public projection omits unnecessary private fields like parentEmail from RSC client props (F-23)
     listParticipantsPublic(id),
     listScoresByEvent(id, true),
     listEventJudges(id),
+    listTracksByEvent(id),
+    listPanelsByEvent(id),
   ]);
 
   const registeredJudges = judgesResult.judges || [];
@@ -73,7 +77,12 @@ export default async function EventPage({ params }: Props) {
               {pendingJudgesCount > 0 ? ` (${pendingJudgesCount} pending)` : ""}
             </Button>
           </Link>
-          <Link href={`/admin/event/${event.id}/qr`} className="flex-1 min-w-[140px]">
+          <Link href={`/admin/event/${event.id}/tracks`} className="flex-1 min-w-[140px]">
+            <Button variant="outline" className="w-full cursor-pointer">
+              Tracks &amp; Panels ({tracks.length})
+            </Button>
+          </Link>
+          <Link href={`/admin/event/${event.id}/qr`} className="flex-1 min-w-[130px]">
             <Button variant="outline" className="w-full cursor-pointer">
               Invites &amp; QR
             </Button>
@@ -107,6 +116,8 @@ export default async function EventPage({ params }: Props) {
           <EventManager
             eventId={event.id}
             initialParticipants={participants}
+            tracks={tracks}
+            panels={panels}
           />
         </div>
       </div>

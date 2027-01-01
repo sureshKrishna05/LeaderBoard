@@ -11,17 +11,20 @@ import { CountUp } from "@/components/reactbits/count-up";
 import { SpotlightCard } from "@/components/reactbits/spotlight-card";
 import { SplitText } from "@/components/reactbits/split-text";
 import { AppHeader } from "@/components/app-header";
-import {
-  RIBBONS,
-  assignRibbon,
-  type RibbonType,
-} from "@/lib/schemas";
+import { Copy } from "lucide-react";
+import { toast } from "sonner";
+import type { Stage } from "@/lib/schemas";
+import type { MappedPanel, MappedTrack } from "@/lib/queries";
 
 interface Props {
   eventId: string;
   eventName: string;
   leaderboardMode: string;
-  stages: any[];
+  stages: Stage[];
+  tracks?: MappedTrack[];
+  panels?: MappedPanel[];
+  initialTrackId?: string | null;
+  initialPanelId?: string | null;
   participants: Record<
     string,
     {
@@ -33,6 +36,8 @@ interface Props {
       type?: string;
       members?: string[];
       registrationNumber?: string;
+      trackId?: string | null;
+      panelId?: string | null;
     }
   >;
 }
@@ -47,6 +52,10 @@ export function LeaderboardView({
   eventName,
   leaderboardMode: initialMode,
   stages,
+  tracks = [],
+  panels = [],
+  initialTrackId = null,
+  initialPanelId = null,
   participants,
 }: Props) {
   const router = useRouter();
@@ -56,6 +65,43 @@ export function LeaderboardView({
   const [fullscreen, setFullscreen] = useState(false);
   const [sortMode, setSortMode] = useState<SortMode>("score");
   const [groupMode, setGroupMode] = useState<GroupMode>("none");
+  const [selectedTrackId, setSelectedTrackId] = useState<string | null>(initialTrackId);
+  const [selectedPanelId, setSelectedPanelId] = useState<string | null>(initialPanelId);
+
+  const activeTrack = useMemo(
+    () => (selectedTrackId ? tracks.find((t) => t.id === selectedTrackId) ?? null : null),
+    [tracks, selectedTrackId],
+  );
+  const activePanel = useMemo(
+    () => (selectedPanelId ? panels.find((p) => p.id === selectedPanelId) ?? null : null),
+    [panels, selectedPanelId],
+  );
+  const panelsInActiveTrack = useMemo(
+    () => (selectedTrackId ? panels.filter((p) => p.trackId === selectedTrackId) : []),
+    [panels, selectedTrackId],
+  );
+
+  function selectScope(trackId: string | null, panelId: string | null) {
+    setSelectedTrackId(trackId);
+    setSelectedPanelId(panelId);
+    const params = new URLSearchParams();
+    if (trackId) params.set("track", trackId);
+    if (panelId) params.set("panel", panelId);
+    const qs = params.toString();
+    router.replace(qs ? `/event/${eventId}/leaderboard?${qs}` : `/event/${eventId}/leaderboard`, {
+      scroll: false,
+    });
+  }
+
+  function copyCurrentLink() {
+    const params = new URLSearchParams();
+    if (selectedTrackId) params.set("track", selectedTrackId);
+    if (selectedPanelId) params.set("panel", selectedPanelId);
+    const qs = params.toString();
+    const url = `${window.location.origin}/event/${eventId}/leaderboard${qs ? `?${qs}` : ""}`;
+    navigator.clipboard.writeText(url);
+    toast.success("Leaderboard link copied");
+  }
 
   // Collect unique judge names from scores
   const judgeNames = useMemo(() => {
@@ -64,15 +110,27 @@ export function LeaderboardView({
     return Array.from(names);
   }, [scores]);
 
-  // Build ranked entries with participant info attached
+  // Build ranked entries filtered to active Overall / Track / Panel scope
   const entries = useMemo(() => {
     return Array.from(aggregated.values())
-      .filter((s) => participants[s.participantId])
+      .filter((s) => {
+        const p = participants[s.participantId];
+        if (!p) return false;
+        if (selectedPanelId) return p.panelId === selectedPanelId;
+        if (selectedTrackId) return p.trackId === selectedTrackId;
+        return true;
+      })
       .map((s) => ({
         ...s,
         participant: participants[s.participantId],
       }));
-  }, [aggregated, participants]);
+  }, [aggregated, participants, selectedTrackId, selectedPanelId]);
+
+  const headingText = activePanel && activeTrack
+    ? `${activeTrack.name} · ${activePanel.name}`
+    : activeTrack
+      ? `${activeTrack.name} Leaderboard`
+      : "Leaderboard";
 
   // Sort
   const sorted = useMemo(() => {
@@ -104,9 +162,9 @@ export function LeaderboardView({
   }, [sorted, groupMode]);
 
   const maxGrandTotal = useMemo(() => {
-    return (stages || []).reduce((acc: number, stage: any) => {
+    return (stages || []).reduce((acc, stage) => {
       if (!stage.enabled) return acc;
-      return acc + stage.criteria.reduce((cAcc: number, c: any) => cAcc + (c.maxPoints || 0), 0);
+      return acc + stage.criteria.reduce((cAcc, c) => cAcc + (c.maxPoints || 0), 0);
     }, 0) || 100;
   }, [stages]);
 
@@ -156,15 +214,98 @@ export function LeaderboardView({
       <div className="flex-1 p-5 md:p-10">
         <div className="max-w-full xl:max-w-7xl mx-auto">
           {/* Header */}
-          <div className="text-center mb-6">
+          <div className="text-center mb-5 space-y-2">
             <h1 className="text-3xl font-bold mt-1 tracking-tight">
               <span className="mr-2">🏆</span>
               <SplitText
-                text="Leaderboard"
+                text={headingText}
                 className="text-3xl font-bold tracking-tight"
               />
             </h1>
+            <p className="text-xs text-muted-foreground">
+              {activePanel && activeTrack
+                ? "Panel Leaderboard (live)"
+                : activeTrack
+                  ? "Track Leaderboard (live)"
+                  : "Overall Leaderboard (live)"}
+            </p>
           </div>
+
+          {/* Overall / Track / Panel Scope Switcher */}
+          {tracks.length > 0 && (
+            <div className="space-y-2 mb-6 print:hidden">
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => selectScope(null, null)}
+                  className={cn(
+                    "px-3 py-1.5 text-xs font-medium rounded-full border transition-colors cursor-pointer",
+                    !selectedTrackId
+                      ? "bg-primary text-primary-foreground border-primary"
+                      : "bg-background text-muted-foreground border-input hover:border-primary/50",
+                  )}
+                >
+                  Overall
+                </button>
+                {tracks.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => selectScope(t.id, null)}
+                    className={cn(
+                      "px-3 py-1.5 text-xs font-medium rounded-full border transition-colors cursor-pointer",
+                      selectedTrackId === t.id
+                        ? "bg-primary text-primary-foreground border-primary"
+                        : "bg-background text-muted-foreground border-input hover:border-primary/50",
+                    )}
+                  >
+                    {t.name}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={copyCurrentLink}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-full border border-input bg-background text-muted-foreground hover:text-foreground cursor-pointer"
+                  title="Copy direct link to this leaderboard"
+                >
+                  <Copy className="w-3 h-3" />
+                  Copy Link
+                </button>
+              </div>
+
+              {selectedTrackId && panelsInActiveTrack.length > 0 && (
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => selectScope(selectedTrackId, null)}
+                    className={cn(
+                      "px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer",
+                      !selectedPanelId
+                        ? "bg-foreground text-background border-foreground"
+                        : "bg-muted/50 text-muted-foreground border-transparent hover:text-foreground",
+                    )}
+                  >
+                    All Panels in Track
+                  </button>
+                  {panelsInActiveTrack.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => selectScope(selectedTrackId, p.id)}
+                      className={cn(
+                        "px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer",
+                        selectedPanelId === p.id
+                          ? "bg-foreground text-background border-foreground"
+                          : "bg-muted/50 text-muted-foreground border-transparent hover:text-foreground",
+                      )}
+                    >
+                      {p.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Judges who scored */}
           {judgeNames.length > 0 && (

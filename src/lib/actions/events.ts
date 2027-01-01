@@ -3,7 +3,7 @@
 import { and, eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/db";
-import { events, participants, scoreOutbox } from "@/db/schema";
+import { events, panels, participants, scoreOutbox, tracks } from "@/db/schema";
 import {
   bulkParticipantsSchema,
   entityIdSchema,
@@ -130,6 +130,8 @@ export async function addParticipant(eventId: string, formData: FormData) {
 
   const rawTable = formData.get("table");
   const rawLocation = formData.get("location");
+  const rawTrackId = formData.get("trackId");
+  const rawPanelId = formData.get("panelId");
 
   const parsed = participantSchema.safeParse({
     name: formData.get("name"),
@@ -148,6 +150,14 @@ export async function addParticipant(eventId: string, formData: FormData) {
       rawLocation !== null && String(rawLocation).trim() !== ""
         ? Number(rawLocation)
         : undefined,
+    trackId:
+      rawTrackId !== null && String(rawTrackId).trim() !== ""
+        ? String(rawTrackId).trim()
+        : null,
+    panelId:
+      rawPanelId !== null && String(rawPanelId).trim() !== ""
+        ? String(rawPanelId).trim()
+        : null,
   });
 
   if (!parsed.success) {
@@ -156,10 +166,34 @@ export async function addParticipant(eventId: string, formData: FormData) {
     };
   }
 
+  let resolvedTrackId: string | null = parsed.data.trackId ?? null;
+  const resolvedPanelId: string | null = parsed.data.panelId ?? null;
+  if (resolvedPanelId) {
+    const [pnl] = await db
+      .select({ id: panels.id, trackId: panels.trackId })
+      .from(panels)
+      .where(and(eq(panels.eventId, owned.id), eq(panels.id, resolvedPanelId)))
+      .limit(1);
+    if (!pnl) return { error: "Selected panel does not belong to this event." };
+    if (resolvedTrackId && resolvedTrackId !== pnl.trackId) {
+      return { error: "Selected panel does not belong to the selected track." };
+    }
+    resolvedTrackId = pnl.trackId;
+  } else if (resolvedTrackId) {
+    const [trk] = await db
+      .select({ id: tracks.id })
+      .from(tracks)
+      .where(and(eq(tracks.eventId, owned.id), eq(tracks.id, resolvedTrackId)))
+      .limit(1);
+    if (!trk) return { error: "Selected track does not belong to this event." };
+  }
+
   const id = nanoid(12);
   await db.insert(participants).values({
     id,
     eventId: owned.id,
+    trackId: resolvedTrackId,
+    panelId: resolvedPanelId,
     name: parsed.data.name,
     projectTitle: parsed.data.projectTitle,
     type: parsed.data.type,
@@ -201,6 +235,8 @@ export async function updateParticipant(
     projectCategory?: string;
     table?: number;
     location?: number;
+    trackId?: string | null;
+    panelId?: string | null;
   },
 ) {
   const auth = await authorizeAdmin();
@@ -222,6 +258,32 @@ export async function updateParticipant(
     };
   }
 
+  const trackPanelProvided =
+    data.trackId !== undefined || data.panelId !== undefined;
+  let resolvedTrackId: string | null = parsed.data.trackId ?? null;
+  const resolvedPanelId: string | null = parsed.data.panelId ?? null;
+  if (trackPanelProvided) {
+    if (resolvedPanelId) {
+      const [pnl] = await db
+        .select({ id: panels.id, trackId: panels.trackId })
+        .from(panels)
+        .where(and(eq(panels.eventId, owned.id), eq(panels.id, resolvedPanelId)))
+        .limit(1);
+      if (!pnl) return { error: "Selected panel does not belong to this event." };
+      if (resolvedTrackId && resolvedTrackId !== pnl.trackId) {
+        return { error: "Selected panel does not belong to the selected track." };
+      }
+      resolvedTrackId = pnl.trackId;
+    } else if (resolvedTrackId) {
+      const [trk] = await db
+        .select({ id: tracks.id })
+        .from(tracks)
+        .where(and(eq(tracks.eventId, owned.id), eq(tracks.id, resolvedTrackId)))
+        .limit(1);
+      if (!trk) return { error: "Selected track does not belong to this event." };
+    }
+  }
+
   const [updated] = await db
     .update(participants)
     .set({
@@ -235,6 +297,9 @@ export async function updateParticipant(
       projectCategory: parsed.data.projectCategory || "",
       tableNumber: parsed.data.table ?? null,
       locationNumber: parsed.data.location ?? null,
+      ...(trackPanelProvided
+        ? { trackId: resolvedTrackId, panelId: resolvedPanelId }
+        : {}),
     })
     .where(
       and(

@@ -2,8 +2,10 @@ import { NextResponse } from "next/server";
 import ExcelJS from "exceljs";
 import {
   getOwnedEventById,
+  listPanelsByEvent,
   listParticipantsForAdmin,
   listScoresByEvent,
+  listTracksByEvent,
 } from "@/lib/queries";
 import { getSessionUid } from "@/lib/actions/auth";
 import {
@@ -86,13 +88,40 @@ export async function GET(
   const startedAt = Date.now();
   const url = new URL(request.url);
   const format = url.searchParams.get("format") === "csv" ? "csv" : "xlsx";
+  const trackFilterParam = url.searchParams.get("track");
+  const panelFilterParam = url.searchParams.get("panel");
+  const filterTrackId =
+    trackFilterParam && entityIdSchema.safeParse(trackFilterParam).success
+      ? trackFilterParam
+      : null;
+  const filterPanelId =
+    panelFilterParam && entityIdSchema.safeParse(panelFilterParam).success
+      ? panelFilterParam
+      : null;
   const safeName = sanitizeDownloadFilename(`Hackathon_Results_${event.id}`, "results");
 
   try {
-    const [participantList, scoreList] = await Promise.all([
+    const [rawParticipants, scoreList, tracks, panels] = await Promise.all([
       listParticipantsForAdmin(event.id, uid),
       listScoresByEvent(event.id, true),
+      listTracksByEvent(event.id),
+      listPanelsByEvent(event.id),
     ]);
+
+    const trackNameById = new Map(tracks.map((t) => [t.id, t.name]));
+    const panelNameById = new Map(panels.map((p) => [p.id, p.name]));
+
+    const participantList = rawParticipants
+      .filter((p) => {
+        if (filterPanelId) return p.panelId === filterPanelId;
+        if (filterTrackId) return p.trackId === filterTrackId;
+        return true;
+      })
+      .map((p) => ({
+        ...p,
+        trackName: p.trackId ? trackNameById.get(p.trackId) || "" : "",
+        panelName: p.panelId ? panelNameById.get(p.panelId) || "" : "",
+      }));
 
     const { columns, rows } = buildExportTable(
       participantList,

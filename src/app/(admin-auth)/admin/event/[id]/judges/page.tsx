@@ -1,10 +1,15 @@
-import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
+import { notFound, redirect } from "next/navigation";
 import { AppHeader } from "@/components/app-header";
 import { Button } from "@/components/ui/button";
 import { getSessionUid } from "@/lib/actions/auth";
 import { listEventJudges } from "@/lib/actions/judges";
-import { getOwnedEventById, listScoresByEvent } from "@/lib/queries";
+import {
+  getEventPanelProgress,
+  getOwnedEventById,
+  listPanelsByEvent,
+  listTracksByEvent,
+} from "@/lib/queries";
 import { JudgesManager } from "./judges-manager";
 
 export const dynamic = "force-dynamic";
@@ -22,48 +27,37 @@ export default async function JudgesPage({ params }: Props) {
   const event = await getOwnedEventById(id, uid);
   if (!event) notFound();
 
-  const [judgesResult, scores] = await Promise.all([
+  const [judgesResult, tracks, panels, progress] = await Promise.all([
     listEventJudges(id),
-    listScoresByEvent(id, false),
+    listTracksByEvent(id),
+    listPanelsByEvent(id),
+    getEventPanelProgress(id),
   ]);
-
-  const scoreCounts: Record<string, number> = {};
-  for (const s of scores) {
-    if (s.judgeId) {
-      scoreCounts[s.judgeId] = (scoreCounts[s.judgeId] || 0) + 1;
-    }
-  }
 
   return (
     <div className="min-h-dvh bg-background flex flex-col">
       <AppHeader
-        title="Judges"
+        title="Judges & Panels"
         subtitle={event.name}
         backLabel="Event"
         backHref={`/admin/event/${event.id}`}
         rightAction={
-          <Link href={`/admin/event/${event.id}/qr`}>
+          <Link href={`/admin/event/${event.id}/tracks`}>
             <Button variant="ghost" size="sm" className="cursor-pointer">
-              Invites &amp; QR
+              Tracks
             </Button>
           </Link>
         }
       />
 
-      <div className="flex-1 p-5 max-w-4xl mx-auto w-full space-y-5">
-        <div className="space-y-1">
-          <h2 className="text-xl font-semibold tracking-tight">Manage Judges</h2>
-          <p className="text-sm text-muted-foreground">
-            Create multi-device jury accounts as the primary login method, or expand the optional
-            backup section for single-use invites and shared QR enrollment.
-          </p>
-        </div>
-
+      <div className="flex-1 p-5 max-w-6xl mx-auto w-full space-y-5">
         <JudgesManager
           eventId={event.id}
           stages={event.stages}
+          tracks={tracks}
+          panels={panels}
           initialJudges={judgesResult.judges || []}
-          scoreCounts={scoreCounts}
+          progress={progress}
         />
       </div>
     </div>
